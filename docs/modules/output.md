@@ -468,52 +468,57 @@ with a 4-second child). It starts the program through the runner that
 ### What changes for a caller of `through`
 
 `through(cmd, stdout, stderr)` handed the child the streams it was given, or
-captured and wrote to them when they had no descriptor. Its callers, by `grep`
-for `through(` across the estate's repositories, are these:
+captured and wrote to them when they had no descriptor. Its callers are in
+three projects. This section names a caller by file and function and gives no
+line number or count for a file in alberta's or dotfiles' tree: those trees
+move, and a figure copied from them was true when written and wrong at the
+next read. The entries in alberta's and dotfiles' inboxes
+(`petstore-removes-through`) hold the current positions, and the release
+review's list (below) is made from the trees as they stand then.
 
-- dotfiles' `run_command` (`update.py:53`) passes its own `stdout` and `stderr`
-  (`update.py:179` hands it `sys.stdout` and `sys.stderr`) and wants a person to
-  see the output as it comes. It moves to `wait`, not `logged`. It runs `apt`
-  under `sudo` with no `-y`, and `update.py:105` and `:175` say `sudo` asks for
-  the password on the terminal and apt asks there: an interactive child, by the
+- dotfiles' `run_command`, in `update.py`, passes its own `stdout` and `stderr`
+  (`main` hands it `sys.stdout` and `sys.stderr`) and wants a person to see the
+  output as it comes. It moves to `wait`, not `logged`. It runs `apt` under
+  `sudo` with no `-y`, and comments in `update.py` say `sudo` asks for the
+  password on the terminal and apt asks there: an interactive child, by the
   rule above, and `logged` would show its prompt only after the child exits. Its
   streams, and the fallback it carries for a stream with no descriptor, go. The
-  output stays raw, on this process's own streams. Its test,
-  `tests/test_update.py:215-218`, passes real files and is rewritten with the
-  move, and so is the wording of the requirement it covers there (FR-3.8 in
-  dotfiles). `run_command` passes `UPDATE_TIMEOUT`, one hour, to `wait`'s new
-  `timeout` and keeps its bound.
-- alberta's four production launches (`desk.py:227`, `face.py:781`,
-  `music.py:237` and `google.py:201`) want no output. Three of them pass an
-  open `os.devnull` for both streams. The fourth does not: `face.py:781` is
-  `proc.through(command, devnull, errors)`, stdout to the null device and stderr
-  to the window's error file (alberta's FR-9.74), as alberta's tree at `171d1c6`
-  (54 dirty paths) printed it for the re-read of the correction. Each runs its
-  program under `setsid -f`. They move to
-  `quietly`, not `capture`: handed a pipe, the detached program holds it open
-  and `capture` waits for it, which is the 2.00s above. `face.py:781` moves to
+  output stays raw, on this process's own streams. Its test, in
+  `tests/test_update.py`, passes real files and is rewritten with the move, and
+  so is the wording of the requirement it covers there (FR-3.8 in dotfiles).
+  `run_command` passes `UPDATE_TIMEOUT`, one hour, to `wait`'s new `timeout`
+  and keeps its bound.
+- alberta's production launches, in `desk.py`, `face.py`, `music.py` and
+  `google.py`, want no output. Each runs its program under `setsid -f`. They
+  move to `quietly`, not `capture`: handed a pipe, the detached program holds it
+  open and `capture` waits for it, which is the 2.00s above. Three pass an open
+  `os.devnull` for both streams. The launch in `face.py` is described by
+  alberta's inbox entry as passing the null device for stdout and the window's
+  error file for stderr (alberta's FR-9.74), in alberta's working tree, which
+  was uncommitted when the entry was written. The committed file at `171d1c6`,
+  the commit the entry names, passes the null device for both, as the other
+  three do (from alberta's session, via the re-read of the second correction;
+  alberta's tree was not opened to write this). The guide describes the working
+  tree for that launch because that is where the question arises. It moves to
   plain `quietly` too, and so sends both of the child's streams to the null
-  device. Its stderr is kept by the window itself: the window redirects its own
-  fd 2 to the error file at its entry point, before anything else, so the child
-  owns its own log and no caller hands it a stream. Petstore gains no call and
-  `quietly` gains no parameter for it. The cost is alberta's, which accepts and
-  handles it: an error before that first line, such as an interpreter or import
-  failure at startup, goes to the null device. That settlement is alberta's,
-  relayed to the spec author; no decision file records it. `music.py` reads the
-  status and does not ignore it; `quietly` returns it. `google.py:201` starts
-  `xdg-open` (`google.py:32` is `("setsid", "-f", "xdg-open")`) and does not
-  read the status. It moves to `quietly` with the other three, after petstore's
-  tag, for the same reason: it is a detached program given the null device, and
-  `capture` would hand it a pipe. The 0.00s and 2.00s above were measured with
-  `setsid -f sleep 2`, the same shape; `xdg-open` itself was not timed. The
-  answer is alberta's, relayed to the spec author; no decision file records it.
-  alberta's one test, `tests/display/test_face_window.py:518`, passes the null
-  device the same way, and its comment at `:516`, that kitty would hold a
-  captured pipe open, says the same.
-  The line numbers for alberta's files are those the re-read of the two
-  amendments printed from the search below (clank's task
-  `reread-the-spec-amendments`); alberta's tree was not opened to write this
-  amendment, and the release review runs the search again.
+  device. Its stderr is to be kept by the window itself: the entry says the
+  window redirects its own fd 2 to the error file at its entry point, before
+  anything else, and that the redirect is alberta's to build with this move. The
+  guide does not say it exists. No caller then hands the child a stream, and
+  petstore gains no call and `quietly` gains no parameter for it. The cost is
+  alberta's, which accepts and handles it: an error before that first line, such
+  as an interpreter or import failure at startup, goes to the null device. That
+  settlement is alberta's, relayed to the spec author; no decision file records
+  it. The launch in `music.py` reads the status and does not ignore it;
+  `quietly` returns it. The launch in `google.py` starts `xdg-open` under
+  `setsid -f` and does not read the status. It moves to `quietly` with the
+  others, after petstore's tag, for the same reason: it is a detached program
+  given the null device, and `capture` would hand it a pipe. The 0.00s and
+  2.00s above were measured with `setsid -f sleep 2`, the same shape;
+  `xdg-open` itself was not timed. The answer is alberta's, relayed to the spec
+  author; no decision file records it. alberta's one test, in
+  `tests/display/test_face_window.py`, passes the null device the same way, and
+  its comment, that kitty would hold a captured pipe open, says the same.
 - petstore's own `tests/test_proc.py:52-60` passes real files, and is the test
   of `FR-6.3` that moves with the row (below). Its second test, `:68`, passes
   `StringIO` for the fallback branch and moves with the row too.
@@ -521,52 +526,40 @@ for `through(` across the estate's repositories, are these:
 After these moves no production code hands a child a stream of its choosing. The
 first branch of `through`, the child writing straight into a given descriptor,
 is taken for any pair of streams that both have a descriptor (`proc.py:144`).
-It had five production callers: alberta's four launches (`desk.py:227`,
-`face.py:781`, `music.py:237`, `google.py:201`), each handing it an open
-`os.devnull` for stdout and, `face.py:781` apart, for stderr, and dotfiles'
-`run_command`, when `update` is given real streams,
-as `main` gives it `sys.stdout` and `sys.stderr`. The sixth caller, alberta's
-`test_face_window.py:518`, is a test. The search is
-
-    grep -rn -F 'proc.through' --include='*.py' --exclude-dir=.venv \
-        --exclude-dir=.git --exclude-dir=.ephemera --exclude-dir=node_modules \
-        <tree>...
-
-over the checkouts of alberta, dotfiles and petstore, and the `interview` and
-`.hobby` directories under the home directory of the machine it was run on. Run
-on 2026-11-04 over dotfiles, petstore, `interview` and `.hobby`, it printed one
-line, dotfiles' `update.py:53`; the five alberta lines are as the re-read
-printed them. That is the five production callers and the one test, and no
-other `proc.through`. The four launches move to `quietly` and `run_command` to
-`wait`, which replaces it for a process's own streams. For a batch child there is no replacement: output that
-bypasses logging is what the ruling removes. A caller that wants a child's output in a
-file uses `capture` and writes the file, which holds the output in memory first.
+It had production callers in alberta's launches, each handing it an open
+`os.devnull` for stdout and, in the `face.py` launch's working-tree form
+described above, the window's error file for stderr, and in dotfiles'
+`run_command`, when `update` is given real streams, as `main` gives it
+`sys.stdout` and `sys.stderr`. alberta's `test_face_window.py` holds a further
+caller, a test. The launches move to `quietly` and `run_command` to `wait`,
+which replaces it for a process's own streams. For a batch child there is no
+replacement: output that bypasses logging is what the ruling removes. A caller
+that wants a child's output in a file uses `capture` and writes the file, which
+holds the output in memory first.
 
 Removing a name breaks its callers, but the callers do not move before the
 release. They move to `quietly` and `wait` after petstore's tag, because those
 calls exist only in the new release, and the entries in alberta's and dotfiles'
 inboxes (`petstore-removes-through`) say that nothing there moves before the
-tag. So the release is cut with the five production callers and the one test
-still present, and the condition is not "no caller is left", which the search
-at the release could never meet. What keeps a caller working is its pin:
-dotfiles' `pyproject.toml:16` names petstore at the tag `v0.5.0` (checked
-2026-11-04), and alberta's `pyproject.toml:19` names the same tag (alberta's
-word, not checked here). An adopter on a pinned version keeps working until it
-adopts the new one, and the one thing that would break these two is the release
-moving or replacing `v0.5.0`. The condition the release is held to is therefore
-two things, and the sentence "the release that carries it carries their move"
-is withdrawn:
+tag. So the release is cut with the callers still present, and the condition is
+not "no caller is left", which a search at the release could never meet. What
+keeps a caller working is its pin: dotfiles' `pyproject.toml` names petstore at
+the tag `v0.5.0`, and alberta's names the same tag (alberta's word, not checked
+here). An adopter on a pinned version keeps working until it adopts the new one,
+and the one thing that would break a pinned checkout is the release moving or
+replacing the tag it pins. The sentence "the release that carries it carries
+their move" is withdrawn. The condition the release is held to is two things,
+the two the answer to `release-condition-on-callers-of-through` gives (option
+1):
 
-- The release moves or replaces no tag that a checkout pins, `v0.5.0` being the
-  one that two of them do. The release review reads `v0.5.0` on origin and
-  compares the commit it names with the commit it named before the release.
-  Where that earlier commit is recorded is not settled here; the task
-  `check-the-release` grooms it.
-- The search lists every caller that remains, and the list is complete against
-  the callers the two inbox entries name. The search decides this and no more:
-  the release passes when every caller it prints is one the entries name, and
-  fails when it prints a caller they do not name, or when the tag has moved.
-  The search cannot fail a release because callers are still present.
+- The release moves or replaces no tag that a checkout pins, `v0.5.0` named.
+  The task `check-the-release` decides this, by comparing the commit `v0.5.0`
+  names on origin after the release with the commit it named before it; the task
+  `write-the-release-caller-check` records that commit before the release.
+- The release review's list of the callers that remain is complete: it lists
+  every caller, and a caller that an inbox entry names is in it. Callers still
+  present are not a failure. The task `write-the-release-caller-check` writes
+  the search and the pass rule, and `check-the-release` applies them.
 
 The cost is that a caller can be broken for a time if its project moves the pin
 before it moves the call; the entries and the pin are what protect it. Two
@@ -574,59 +567,28 @@ places hold this, and neither is a test that needs a checkout beside petstore's:
 
 - A test in petstore holds that nothing in petstore's own checkout names
   `through` from `petstore.proc`.
-- The release review (clank's task `check-the-release`) runs the search above
-  over all five trees it covered, alberta, dotfiles, petstore, `interview` and
-  `.hobby`, and records the result. The other checkouts are checked there once
-  and not by the suite, so a fresh clone passes without them.
+- The release review (clank's task `check-the-release`) runs the check over the
+  other trees the answer names, alberta, dotfiles, `interview` and `.hobby`, and
+  records the result. Those checkouts are checked there once and not by the
+  suite, so a fresh clone passes without them.
 
-The words of the answer on where the condition is held (below) are that the
-reviewer "runs the search over them and records the result"; the search it
-names is the `grep` above. What follows is this amendment's reading of that
-search, not the answer's words, and it is an addition. The reason for it is
-what the list is for: the list is what the callers are told by, so a caller the
-`grep` does not print is a caller not told. Seven fixtures, each naming
-`through` from `petstore.proc` in a different way, were run for this
-amendment with the `grep` above and with the two bare patterns the previous
-amendment added (`import .*\bthrough\b`, `\bthrough\(`), and only the plain
-single-line import was found. Missed were: a parenthesised import with the name
-only referenced, a parenthesised import under an alias called by the alias,
-`p.through` referenced and not called, `getattr(proc, "through")`, a script with
-no `.py` name, and a file under `.ephemera`. So the two bare patterns are
-replaced by one net that does not depend on how the name is spelled:
+The guide holds the condition and who decides it, and not the procedure. The
+procedure the previous amendments wrote here, a search command, a second
+pattern to catch other spellings, a run over fixtures, counts of files read, a
+list of what the search misses and the account of whether `.ephemera` is
+searched, was a sentence a reader could take to pass or fail a release wrongly
+(the re-read in the task `reread-the-second-correction-to-the-spec`: an empty
+list from a misspelt tree passed it, scratch copies failed it, "the search" named
+two searches, and the tag had no recorded before). A script with a control that
+must fail first, and a before recorded ahead of the release, can fail where a
+sentence cannot, so the procedure is in those two tasks. This is the
+amendment's own: the answers do not say where the procedure is written. The
+guide also carries no count or line number from a tree petstore does not own,
+for the reason given above.
 
-    grep -rIlZ -w --exclude-dir=.venv --exclude-dir=.git \
-        --exclude-dir=node_modules --exclude-dir=.mypy_cache \
-        --exclude-dir=__pycache__ 'through' <tree>... \
-      | xargs -0 grep -l -E 'petstore\.proc|from petstore import|import petstore'
-
-It lists every file, of any name and including `.ephemera`, that holds the word
-`through` and also imports from petstore. The reviewer reads the lines of each
-listed file that hold the word and records which of them name `through` from
-`petstore.proc`. It is run over alberta, dotfiles, `interview` and `.hobby`;
-petstore's own checkout is the test's. Run on 2026-11-04 over the seven
-fixtures it listed all seven. Over dotfiles, `interview` and `.hobby` it
-listed 27 files of the 11413 that hold the word. The lines holding the word in
-the listed files under `src` and `tests` were read: the only caller is
-dotfiles' `update.py:53`, whose copy in the worktree
-`.ephemera/wt/convergence-10` the same line shows; the rest use the word in
-prose. The listed notes, drafts and configuration files under `.ephemera`, `docs` and
-`.claude` were not read line by line. alberta's tree was not opened for this run, so the net's run there is
-the release review's.
-
-The `.ephemera` exclusion goes. The worktree copy of `update.py` is a caller of
-a checkout the `grep` above skips, and a scratch copy listed costs the reviewer
-a line to mark as scratch, where a caller missed costs an adopter that is not
-told. The `grep` above keeps its `--exclude-dir=.ephemera` because it is the
-answer's search as it stood, and the net is what decides the list.
-
-What the net still misses: a name built at run time, a caller that gets the
-function from a module that re-exports it without importing petstore itself, a
-binary or unreadable file, and any tree not listed. The earlier reason for
-accepting a miss, that the removed name "fails loudly at its call", is dropped:
-it let a caller break after the release, which is what the row was written to
-prevent. A missed caller is no longer broken by the release, because its pin
-holds; it meets the missing name when it moves the pin, at the import or the
-call, and the review is a check made once before the release, not a proof.
+The answer on where the condition is held says that the reviewer "runs the
+search over them and records the result"; what the search is and what it passes
+on is the two tasks above, not the answer's words.
 
 The answers are clank's `fr-10-45-where-the-condition-is-held.question.answered`
 (option 1), `fr-10-45-which-trees.question.answered` (option 2), both in the
