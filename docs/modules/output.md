@@ -178,8 +178,11 @@ entry was in the given stream and the replacement held nothing
 (`evidence/probe_stream_parameter.py`, case b, in the task
 `amend-the-spec-to-the-stream-parameter-ruling`).
 
-Each entry is flushed when it is written, to the stream it was written to, so
-it reaches stderr before anything a child started afterwards writes.
+Each entry is flushed when it is written, to the stream it was written to. By
+default that is stderr, so the entry reaches stderr before anything a child
+started afterwards writes. With a stream given to `configure` the entry is
+flushed to that stream and does not reach stderr at all, so the order against a
+child's stderr output is not something the module provides.
 
 ## When a write fails
 
@@ -301,7 +304,10 @@ The filter's text is for reading. A program never reads it.
 The filter reads from `stdin` and writes to `stdout`, both arguments of its
 entry whose defaults are `sys.stdin` and `sys.stdout` as they are when it runs,
 so a test passes its own and uses no capture tool. Files named on the command
-line are read as above, whatever `stdin` is.
+line are read as above, whatever `stdin` is. The guide does not name the
+callable that takes them. That is the rows' to fix with the module's other
+names: nothing about what the filter does depends on the name, and a test is
+written once the row has named it.
 
 ## With petstore.proc
 
@@ -403,9 +409,13 @@ same. A child whose stdout is the data a caller wants uses `capture`.
 - An empty line is logged, as an entry whose message is the empty string: a
   child printing `a`, a blank line, then `b` gives three entries. Each newline
   ends a line, and what follows the last newline is a line only if it holds
-  something. The answer is clank's `an-empty-line-from-a-logged-child.question.answered`,
-  in the task `amend-the-spec-to-the-answers-on-the-open-rows`, option 1:
-  settled by alberta, not an answer given by J.
+  something. Both sentences are settled by alberta, not by J, with the empty
+  line: the second follows from one entry per line, which the answer settles
+  and FR-10.25 assumes, and alberta's settlement was relayed to the spec author.
+  The answer is clank's `an-empty-line-from-a-logged-child.question.answered`,
+  in the task `amend-the-spec-to-the-answers-on-the-open-rows`, option 1; it
+  does not state the second sentence itself. What "holds something" means for a
+  trailing `\r` or spaces is left to the rows.
 - Bytes are decoded so that none is lost: an undecodable byte becomes the lone
   surrogate `surrogateescape` gives it, which the entry carries and parses back
   to the same string (the case `evidence/probe_json.py` checks).
@@ -469,14 +479,25 @@ for `through(` across the estate's repositories, are these:
   move, and so is the wording of the requirement it covers there (FR-3.8 in
   dotfiles). `run_command` passes `UPDATE_TIMEOUT`, one hour, to `wait`'s new
   `timeout` and keeps its bound.
-- alberta's four launches (`desk.py:227`, `face.py:767`, `music.py:250`, and
-  `tests/display/test_face_window.py:518`) pass an open `os.devnull` for both
-  streams and want no output. Each runs its program under `setsid -f`. They move
-  to `quietly`, not `capture`: handed a pipe, the detached program holds it open
-  and `capture` waits for it, which is the 2.00s above. `music.py:250` reads the
-  status and does not ignore it; `quietly` returns it. The comment at
-  `test_face_window.py:516`, that kitty would hold a captured pipe open, says the
-  same.
+- alberta's four production launches (`desk.py:227`, `face.py:781`,
+  `music.py:237` and `google.py:201`) pass an open `os.devnull` for both streams
+  and want no output. Each runs its program under `setsid -f`. They move to
+  `quietly`, not `capture`: handed a pipe, the detached program holds it open
+  and `capture` waits for it, which is the 2.00s above. `music.py` reads the
+  status and does not ignore it; `quietly` returns it. `google.py:201` starts
+  `xdg-open` (`google.py:32` is `("setsid", "-f", "xdg-open")`) and does not
+  read the status. It moves to `quietly` with the other three, after petstore's
+  tag, for the same reason: it is a detached program given the null device, and
+  `capture` would hand it a pipe. The 0.00s and 2.00s above were measured with
+  `setsid -f sleep 2`, the same shape; `xdg-open` itself was not timed. The
+  answer is alberta's, relayed to the spec author; no decision file records it.
+  alberta's one test, `tests/display/test_face_window.py:518`, passes the null
+  device the same way, and its comment at `:516`, that kitty would hold a
+  captured pipe open, says the same.
+  The line numbers for alberta's files are those the re-read of the two
+  amendments printed from the search below (clank's task
+  `reread-the-spec-amendments`); alberta's tree was not opened to write this
+  amendment, and the release review runs the search again.
 - petstore's own `tests/test_proc.py:52-60` passes real files, and is the test
   of `FR-6.3` that moves with the row (below). Its second test, `:68`, passes
   `StringIO` for the fallback branch and moves with the row too.
@@ -484,10 +505,10 @@ for `through(` across the estate's repositories, are these:
 After these moves no production code hands a child a stream of its choosing. The
 first branch of `through`, the child writing straight into a given descriptor,
 is taken for any pair of streams that both have a descriptor (`proc.py:144`).
-It had four production callers: alberta's three launches (`desk.py:227`,
-`face.py:767`, `music.py:250`), each handing it an open `os.devnull`, and
-dotfiles' `run_command`, when `update` is given real streams, as `main` gives
-it `sys.stdout` and `sys.stderr`. The fifth caller, alberta's
+It had five production callers: alberta's four launches (`desk.py:227`,
+`face.py:781`, `music.py:237`, `google.py:201`), each handing it an open
+`os.devnull`, and dotfiles' `run_command`, when `update` is given real streams,
+as `main` gives it `sys.stdout` and `sys.stderr`. The sixth caller, alberta's
 `test_face_window.py:518`, is a test. The search is
 
     grep -rn -F 'proc.through' --include='*.py' --exclude-dir=.venv \
@@ -495,12 +516,12 @@ it `sys.stdout` and `sys.stderr`. The fifth caller, alberta's
         <tree>...
 
 over the checkouts of alberta, dotfiles and petstore, and the `interview` and
-`.hobby` directories under the home directory of the machine it was run on. It
-finds the four production callers and the one test, and no other
-`proc.through`. petstore's own tests call `through` by its bare name
-(`tests/test_proc.py:56,68`), which this pattern does not match. The three
-launches move to `quietly` and `run_command` to `wait`, which replaces it for a
-process's own streams. For a batch child there is no replacement: output that
+`.hobby` directories under the home directory of the machine it was run on. Run
+on 2026-11-04 over dotfiles, petstore, `interview` and `.hobby`, it printed one
+line, dotfiles' `update.py:53`; the five alberta lines are as the re-read
+printed them. That is the five production callers and the one test, and no
+other `proc.through`. The four launches move to `quietly` and `run_command` to
+`wait`, which replaces it for a process's own streams. For a batch child there is no replacement: output that
 bypasses logging is what the ruling removes. A caller that wants a child's output in a
 file uses `capture` and writes the file, which holds the output in memory first.
 
@@ -513,7 +534,26 @@ neither is a test that needs a checkout beside petstore's:
 - The release review (clank's task `check-the-release`) runs the search above
   over all five trees it covered, alberta, dotfiles, petstore, `interview` and
   `.hobby`, and records the result. The other checkouts are checked there once
-  and not by the suite, so a fresh clone passes without them.
+  and not by the suite, so a fresh clone passes without them. It runs two more
+  patterns over the same trees, because the condition is that nothing names
+  `through` from `petstore.proc`, and `proc.through` is one spelling of that:
+
+      grep -rn -E 'import .*\bthrough\b' <the same options and trees>
+      grep -rn -E '\bthrough\(' <the same options and trees>
+
+  The first finds a caller that imports the name, the second one that calls it
+  bare or through any alias of the module. Run on 2026-11-04 over dotfiles,
+  petstore, `interview` and `.hobby`, the first printed one line, petstore's
+  `tests/test_proc.py:13`, and the second four: dotfiles' `update.py:53`, which
+  is the `proc.through` line above, and petstore's `proc.py:137` (the
+  definition) and `tests/test_proc.py:56,68`. No bare-name caller outside
+  petstore's own checkout was found there; alberta's tree was not opened for
+  this run, so its two searches are the release review's to run. The three
+  patterns together do not cover a name imported in a parenthesised
+  multi-line import under an alias (`as`) and called by the alias. That is
+  accepted: the removed name fails at its call, so a caller the review missed
+  fails loudly where a kept name would have changed silently, and the review is
+  a check made once before release, not a proof.
 
 The answers are clank's `fr-10-45-where-the-condition-is-held.question.answered`
 (option 1) and `fr-10-45-which-trees.question.answered` (option 2), both in the
