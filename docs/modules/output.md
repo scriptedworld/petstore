@@ -12,8 +12,9 @@ requirements, tests and code are derived from this file. A line saying
 `amend-the-spec-to-the-review` or
 `amend-the-spec-to-the-answers-and-the-re-read`,
 `amend-the-spec-to-the-re-read-of-the-second-amendment`,
-`amend-the-spec-to-the-re-read-of-the-third-amendment` or
-`amend-the-spec-to-the-stream-parameter-ruling`. The probes
+`amend-the-spec-to-the-re-read-of-the-third-amendment`,
+`amend-the-spec-to-the-stream-parameter-ruling` or
+`amend-the-spec-to-the-re-read-of-the-amended-rows`. The probes
 regenerate what they state when run from this tree's `.ephemera/`.
 
 A clank task is cited here by its name and its group, never by its number or
@@ -94,7 +95,8 @@ Each entry is one JSON object with these members:
     time      when the record was made, in UTC, such as
               "2026-11-02T01:02:03.123456+00:00"
     message   the message, with its arguments applied
-    exception the formatted traceback, present only when the record has one
+    exception the formatted traceback, a string, present only when the record
+              has one
 
 `time` is ISO 8601 with a date, a time, six digits of fraction always, and the
 offset written `+00:00`, never `Z`. `level`, `logger`, `time` and `message` are
@@ -115,14 +117,18 @@ for the message `café` followed by a space and the lone surrogate `\udcff`, and
 ### Reading a stream
 
 An entry is a JSON object that has the members `level`, `logger`, `time` and
-`message`, each a string. Everything else in a stream is raw text: text that
-does not parse as an object, an object lacking any of those four members, and
-an object where any of the four is not a string, such as a child's own JSON or
-a result. So the reader accepts only what the writer writes and needs no rule
-for formatting a number or a list. The answer is clank's
+`message`, each a string, and, if it has `exception`, a string there too.
+Everything else in a stream is raw text: text that does not parse as an
+object, an object lacking any of those four members, an object where any of
+the four is not a string, and an object whose `exception` is not a string,
+such as a child's own JSON or a result. So the reader accepts only what the
+writer writes, which always writes `exception` as a string, and needs no rule
+for formatting a number or a list. The four members are clank's
 `the-types-of-an-entrys-members.question.answered`, in the task
-`amend-the-spec-to-the-answers-on-the-open-rows`, option 2: settled by alberta,
-not an answer given by J.
+`amend-the-spec-to-the-answers-on-the-open-rows`, option 2, and `exception` is
+`a-non-string-exception-on-an-entry.question.answered`, in the task
+`amend-the-output-rows-to-the-amended-spec`, option 1: both settled by alberta,
+not answers given by J, and the second recorded in no decision file.
 
 A reader finds entries by trying to parse an object at each `{`, not by
 splitting on newlines, and the module promises nothing about where newlines
@@ -130,18 +136,20 @@ fall between or inside entries. Today each entry is followed by one newline;
 that is a convenience to a person looking at raw output, not part of the
 contract. The rule is:
 
-- At a `{` that begins an object with the four members as strings, the object
-  is an entry and the reader continues after it.
-- At a `{` that begins an object lacking one, or holding one that is not a
-  string, the whole object is raw text and the reader continues after it. An
-  object nested inside it is not read as an entry.
+- At a `{` that begins an object with the four members as strings, and an
+  `exception` that is a string if it has one, the object is an entry and the
+  reader continues after it.
+- At a `{` that begins an object lacking one of the four, holding one that is
+  not a string, or holding an `exception` that is not a string, the whole
+  object is raw text and the reader continues after it. An object nested
+  inside it is not read as an entry.
 - At a `{` that does not begin an object that parses, that one character is raw
   text and the reader continues at the next.
 
 An entry is therefore found even when raw text before it ends without a
 newline, and raw text holding a `{` splits into pieces that the filter writes
-back in order. Raw text that itself contains an object with all four members as strings is
-read as an entry; nothing in the stream tells the two apart, and the module
+back in order. Raw text that itself contains an object that passes the rule
+above is read as an entry; nothing in the stream tells the two apart, and the module
 cannot prevent a child from printing one.
 
 Raw text reaches a stream in these places, and no others the module controls:
@@ -167,8 +175,7 @@ member of the entry, and a reader filters by it; the stream does not carry it.
 
 Without a stream, the handler looks `sys.stderr` up when each entry is
 written, not when `configure` is called, so an entry follows a `sys.stderr`
-that is replaced after `configure`. Checked, run again for this amendment:
-a handler built holding `sys.stderr` wrote to the old stream after it was
+that is replaced after `configure`. Checked: a handler built holding `sys.stderr` wrote to the old stream after it was
 replaced, and one that looks it up wrote to the replacement
 (`evidence/probe_stderr_lookup.py` in the task `amend-the-spec-to-the-review`).
 
@@ -199,7 +206,7 @@ which is the closed stream, so there is no flood to see. A handler whose
 (`evidence/test_probe_capture.py`, test e).
 
 The program's exit status after a lost line is not the logging call's to set.
-In the shape the re-read tried, a reader that closed after one line and a
+In one shape measured, a reader that closed after one line and a
 writer of 20000 records, the default handler completed every call and the
 process exited 120, the interpreter failing to flush at shutdown; a program
 with nothing buffered at exit may differ.
@@ -210,7 +217,8 @@ with nothing buffered at exit may differ.
 
 `configure` is called by an entry point, once, before it logs.
 
-- `stream` is the text stream the handler writes to. `None`, the default,
+- `stream` is the text stream the handler writes to: the module writes `str`
+  to it, never bytes. `None`, the default,
   means `sys.stderr` as it is at each write ("Which stream"). The module
   flushes a given stream and never closes it.
 - It puts one handler on the root logger, writing to that stream, and sets
@@ -229,18 +237,21 @@ with nothing buffered at exit may differ.
   stream is closed first, the next entry is a failed write: logging's default
   handler reported `--- Logging error ---` for it, and this module's handler
   raises, per "When a write fails" (`evidence/probe_stream_parameter.py`,
-  case d, shows the report; the raise follows from that section). A test
-  that closes its stream calls `configure` again first.
+  case d, shows the report; the raise follows from that section). Advice,
+  not behaviour of the module: a test that closes its stream calls `configure`
+  again first.
 - Never called, logging's own last resort applies: INFO is not written at
   all, and WARNING and above reach stderr as the bare message, not as JSON.
   Checked: unconfigured, `info` wrote nothing and `warning` wrote
-  `warning-line` (`evidence/run_probes.sh`, case `unconfigured`). An adopter's
-  test of its entry point catches a missing call, because the stream it
-  passed never receives an entry.
+  `warning-line` (`evidence/run_probes.sh`, case `unconfigured`). Advice: an
+  adopter's test of its entry point catches a missing call, because the stream
+  it passed never receives an entry.
 
-The parameter is on `configure` and on no handler class. `configure` is the
-only way the module makes a handler and no class is public API, so a second
-route would be a second place to say the same stream. This is silo's
+The parameter is on `configure` and on no handler class. That is behaviour a
+test can discharge: `configure` is the only way the module makes a handler,
+and no class is public API. The rest of this paragraph is the reason, not
+behaviour: a second route would be a second place to say the same stream. The
+ruling is silo's
 `docs/DECISIONS/a-test-passes-its-own-stream-and-captures-nothing.md`, with
 petstore's `docs/DECISIONS/io-defaults-go-on-the-argument.md` for the form: code
 that writes to a standard stream takes it as a parameter that defaults to the
@@ -250,6 +261,9 @@ real one, and a test passes its own and uses no capture tool, `capsys`,
 `sys.stderr` in the signature would hold the object seen at import.
 
 ### Testing an entry point
+
+This subsection is advice to an adopter, not behaviour of the module, and no
+test of the module discharges it.
 
 An entry point whose entries a test must see takes the stream and hands it on:
 
@@ -295,16 +309,32 @@ result" has it: results stay machine-readable.
 The filter never fails on what it is handed. A message holding a lone
 surrogate, and any raw byte that is not valid text, is written with the
 character's escape, such as `\udcff`, in place of the character: a UTF-8 stdout
-cannot carry the surrogate, and writing it raised `UnicodeEncodeError` in the
-probe run for the review. This is the one way raw text is not passed through
-unchanged.
+cannot carry the surrogate, and writing it raised `UnicodeEncodeError` in a
+probe. This is the one way raw text is not passed through unchanged.
 
-The filter's text is for reading. A program never reads it.
+The filter's streams hold bytes, not text. It decodes what it reads as UTF-8
+with an undecodable byte becoming the lone surrogate `surrogateescape` gives it
+(as for `logged` below), and encodes what it writes as UTF-8 with a character
+that cannot be encoded written as its escape. The reason is the sentence above:
+it holds only if the filter owns both conversions. A text stream converts
+before the filter sees the data, in whatever way the process's locale sets, and
+that way can fail. Checked: with `LC_ALL=en_US.utf8`, `sys.stdin.read()` on the
+byte `\xff` raised `UnicodeDecodeError` and writing `\udcff` to `sys.stdout`
+raised `UnicodeEncodeError`; with `LC_ALL=C.utf8` neither raised and the
+surrogate went out as the raw byte `\xff`, not as an escape
+(`evidence/probe_filter_streams.py` in the task
+`amend-the-spec-to-the-re-read-of-the-amended-rows`). Decoded with
+`surrogateescape` and encoded with `backslashreplace`, `a\xffb` followed by a
+space and `é` came out as `a\udcffb` and the same `é` (case c of that probe).
 
-The filter reads from `stdin` and writes to `stdout`, both arguments of its
-entry whose defaults are `sys.stdin` and `sys.stdout` as they are when it runs,
-so a test passes its own and uses no capture tool. Files named on the command
-line are read as above, whatever `stdin` is. The guide does not name the
+The filter's output is for reading. A program never reads it.
+
+The filter reads from `stdin` and writes to `stdout`, both binary streams and
+both arguments of its entry. Their defaults are the binary streams under
+`sys.stdin` and `sys.stdout`, `sys.stdin.buffer` and `sys.stdout.buffer`, as they
+are when it runs, so a test passes its own `io.BytesIO` and uses no capture
+tool. Files named on the command line are read as bytes, as above, whatever
+`stdin` is. The guide does not name the
 callable that takes them. That is the rows' to fix with the module's other
 names: nothing about what the filter does depends on the name, and a test is
 written once the row has named it.
@@ -354,8 +384,8 @@ answer:
   is kept, `logged` below is `through` with those two parameters dropped and
   nothing else in this guide changes.
 - **`quietly` is a third call**, beyond the log method and the capture method
-  the answer names. The review in the task `review-the-output-spec` found that the alberta launches cannot move
-  to `capture` and that nothing else drops output without a pipe (below).
+  the answer names. The alberta launches cannot move to `capture`, and nothing
+  else drops output without a pipe (below).
 
 ### logged
 
@@ -400,7 +430,7 @@ and uses `wait`.
 Both reach stderr like every entry. The level keeps the child's two streams
 apart for a reader filtering by level. It says which stream the line came from,
 not that the child failed: `git fetch` writes its ref update to stderr when
-piped (measured by the review), and that line is logged at WARNING all the
+piped (measured), and that line is logged at WARNING all the
 same. A child whose stdout is the data a caller wants uses `capture`.
 
 - The message is the line without its terminating newline. A terminating
@@ -413,8 +443,8 @@ same. A child whose stdout is the data a caller wants uses `capture`.
   `an-empty-line-from-a-logged-child.question.answered`, in the task
   `amend-the-spec-to-the-answers-on-the-open-rows`, option 1, settled by
   alberta and not by J. The answer does not state the second sentence. It was
-  settled by alberta with the empty line, as a relay to the spec author that no
-  decision file records, and it follows from one entry per line as an argument:
+  settled by alberta with the empty line, and no decision file records it. It
+  follows from one entry per line as an argument:
   a tail with nothing in it would be an entry of its own, and the first
   sentence's `a`, blank, `b` case gives three entries, not four. FR-10.25 says
   a last line with no newline is logged; it does not mention an empty tail.
@@ -461,62 +491,51 @@ and returns its exit status. Its standard input is this process's, as
 Nothing is read from the child, so a program that detaches and outlives the
 call does not hold the call open. Checked: `setsid -f sleep 2` returned in
 0.00s with its output on the null device and in 2.00s on a pipe
-(`evidence/probe_quietly.py` in the task `amend-the-spec-to-the-review`; the review measured 0.00s and 4.00s
-with a 4-second child). It starts the program through the runner that
+(`evidence/probe_quietly.py` in the task `amend-the-spec-to-the-review`; a
+4-second child measured 0.00s and 4.00s). It starts the program through the runner that
 `capture` uses, so it needs no new suppression.
 
 ### What changes for a caller of `through`
 
 `through(cmd, stdout, stderr)` handed the child the streams it was given, or
-captured and wrote to them when they had no descriptor. Its callers are in
-three projects. This section names a caller by file and function and gives no
-line number or count for a file in alberta's or dotfiles' tree: those trees
-move, and a figure copied from them was true when written and wrong at the
-next read. The entries in alberta's and dotfiles' inboxes
-(`petstore-removes-through`) hold the current positions, and the release
-review's list (below) is made from the trees as they stand then.
+captured and wrote to them when they had no descriptor. This section names a
+caller by file and function and gives no line number, count or list for a tree
+petstore does not own: those trees move, and a figure copied from them was true
+when written and wrong at the next read. The entries in alberta's and
+dotfiles' inboxes (`petstore-removes-through`) name the callers, and the
+release review's list (below) is made from the trees as they stand then.
 
 - dotfiles' `run_command`, in `update.py`, passes its own `stdout` and `stderr`
-  (`main` hands it `sys.stdout` and `sys.stderr`) and wants a person to see the
-  output as it comes. It moves to `wait`, not `logged`. It runs `apt` under
-  `sudo` with no `-y`, and comments in `update.py` say `sudo` asks for the
-  password on the terminal and apt asks there: an interactive child, by the
-  rule above, and `logged` would show its prompt only after the child exits. Its
-  streams, and the fallback it carries for a stream with no descriptor, go. The
+  and wants a person to see the output as it comes. It moves to `wait`, not
+  `logged`. Its child can prompt on the terminal, which makes it an interactive
+  child by the rule above, and `logged` would show a prompt only after the
+  child exits. Its streams, and the fallback it carries for a stream with no descriptor, go. The
   output stays raw, on this process's own streams. Its test, in
   `tests/test_update.py`, passes real files and is rewritten with the move, and
   so is the wording of the requirement it covers there (FR-3.8 in dotfiles).
   `run_command` passes `UPDATE_TIMEOUT`, one hour, to `wait`'s new `timeout`
   and keeps its bound.
-- alberta's production launches, in `desk.py`, `face.py`, `music.py` and
-  `google.py`, want no output. Each runs its program under `setsid -f`. They
-  move to `quietly`, not `capture`: handed a pipe, the detached program holds it
-  open and `capture` waits for it, which is the 2.00s above. Three pass an open
-  `os.devnull` for both streams. The launch in `face.py` is described by
-  alberta's inbox entry as passing the null device for stdout and the window's
-  error file for stderr (alberta's FR-9.74), in alberta's working tree, which
-  was uncommitted when the entry was written. The committed file at `171d1c6`,
-  the commit the entry names, passes the null device for both, as the other
-  three do (from alberta's session, via the re-read of the second correction;
-  alberta's tree was not opened to write this). The guide describes the working
-  tree for that launch because that is where the question arises. It moves to
-  plain `quietly` too, and so sends both of the child's streams to the null
-  device. Its stderr is to be kept by the window itself: the entry says the
+- alberta's production launches want no output. Each runs its program under
+  `setsid -f`. They move to `quietly`, not `capture`: handed a pipe, the
+  detached program holds it open and `capture` waits for it, which is the 2.00s
+  above. The launch in `face.py` is described by alberta's inbox entry as
+  passing the null device for stdout and the window's error file for stderr
+  (alberta's FR-9.74); the guide does not measure alberta's tree. It moves to plain `quietly` too, and so sends
+  both of the child's streams to the null device. Its stderr is to be kept by the window itself: the entry says the
   window redirects its own fd 2 to the error file at its entry point, before
   anything else, and that the redirect is alberta's to build with this move. The
   guide does not say it exists. No caller then hands the child a stream, and
   petstore gains no call and `quietly` gains no parameter for it. The cost is
   alberta's, which accepts and handles it: an error before that first line, such
   as an interpreter or import failure at startup, goes to the null device. That
-  settlement is alberta's, relayed to the spec author; no decision file records
-  it. The launch in `music.py` reads the status and does not ignore it;
+  settlement is alberta's, and no decision file records it. The launch in `music.py` reads the status and does not ignore it;
   `quietly` returns it. The launch in `google.py` starts `xdg-open` under
   `setsid -f` and does not read the status. It moves to `quietly` with the
   others, after petstore's tag, for the same reason: it is a detached program
   given the null device, and `capture` would hand it a pipe. The 0.00s and
   2.00s above were measured with `setsid -f sleep 2`, the same shape;
-  `xdg-open` itself was not timed. The answer is alberta's, relayed to the spec
-  author; no decision file records it. alberta's one test, in
+  `xdg-open` itself was not timed. The answer is alberta's, and no decision file
+  records it. alberta's test of the launch, in
   `tests/display/test_face_window.py`, passes the null device the same way, and
   its comment, that kitty would hold a captured pipe open, says the same.
 - petstore's own `tests/test_proc.py:52-60` passes real files, and is the test
@@ -527,11 +546,10 @@ After these moves no production code hands a child a stream of its choosing. The
 first branch of `through`, the child writing straight into a given descriptor,
 is taken for any pair of streams that both have a descriptor (`proc.py:144`).
 It had production callers in alberta's launches, each handing it an open
-`os.devnull` for stdout and, in the `face.py` launch's working-tree form
-described above, the window's error file for stderr, and in dotfiles'
-`run_command`, when `update` is given real streams, as `main` gives it
-`sys.stdout` and `sys.stderr`. alberta's `test_face_window.py` holds a further
-caller, a test. The launches move to `quietly` and `run_command` to `wait`,
+`os.devnull` for stdout, and for stderr the null device or, for the `face.py`
+launch as its entry describes it, the window's error file, and in dotfiles'
+`run_command`, when `update` is given real streams. alberta's
+`test_face_window.py` holds a further caller, a test. The launches move to `quietly` and `run_command` to `wait`,
 which replaces it for a process's own streams. For a batch child there is no
 replacement: output that bypasses logging is what the ruling removes. A caller
 that wants a child's output in a file uses `capture` and writes the file, which
@@ -553,12 +571,13 @@ the two the answer to `release-condition-on-callers-of-through` gives (option
 1):
 
 - The release moves or replaces no tag that a checkout pins, `v0.5.0` named.
-  The task `check-the-release` decides this, by comparing the commit `v0.5.0`
-  names on origin after the release with the commit it named before it; the task
-  `write-the-release-caller-check` records that commit before the release.
-- The release review's list of the callers that remain is complete: it lists
-  every caller, and a caller that an inbox entry names is in it. Callers still
-  present are not a failure. The task `write-the-release-caller-check` writes
+  The tag is annotated. The task `check-the-release` decides this, by comparing
+  the commit `v0.5.0` peels to on origin after the release with the commit it
+  peeled to before it; the task `write-the-release-caller-check` records that
+  commit before the release.
+- The release review's list of the callers that remain matches the inbox
+  entries, in both directions, as the task `write-the-release-caller-check`
+  holds them. Callers still present are not a failure. The task `write-the-release-caller-check` writes
   the search and the pass rule, and `check-the-release` applies them.
 
 The cost is that a caller can be broken for a time if its project moves the pin
@@ -572,19 +591,17 @@ places hold this, and neither is a test that needs a checkout beside petstore's:
   records the result. Those checkouts are checked there once and not by the
   suite, so a fresh clone passes without them.
 
-The guide holds the condition and who decides it, and not the procedure. The
-procedure the previous amendments wrote here, a search command, a second
-pattern to catch other spellings, a run over fixtures, counts of files read, a
-list of what the search misses and the account of whether `.ephemera` is
-searched, was a sentence a reader could take to pass or fail a release wrongly
-(the re-read in the task `reread-the-second-correction-to-the-spec`: an empty
-list from a misspelt tree passed it, scratch copies failed it, "the search" named
-two searches, and the tag had no recorded before). A script with a control that
-must fail first, and a before recorded ahead of the release, can fail where a
-sentence cannot, so the procedure is in those two tasks. This is the
-amendment's own: the answers do not say where the procedure is written. The
-guide also carries no count or line number from a tree petstore does not own,
-for the reason given above.
+The guide holds the condition and who decides it, and not the procedure. A
+procedure written here, as a search command, a second pattern to catch other
+spellings, a run over fixtures, counts of files read, a list of what the search
+misses or an account of whether `.ephemera` is searched, is a sentence a reader
+could take to pass or fail a release wrongly: an empty list from a misspelt
+tree passed it, scratch copies failed it, "the search" named two searches, and
+the tag had no recorded before. A script with a control that must fail first,
+and a before recorded ahead of the release, can fail where a sentence cannot,
+so the procedure is in those two tasks. The answers do not say where the
+procedure is written; the guide puts it there. The guide also carries no count
+or line number from a tree petstore does not own, for the reason given above.
 
 The answer on where the condition is held says that the reviewer "runs the
 search over them and records the result"; what the search is and what it passes
@@ -595,11 +612,10 @@ The answers are clank's `fr-10-45-where-the-condition-is-held.question.answered`
 task `amend-the-spec-to-the-answers-on-the-open-rows`, and
 `release-condition-on-callers-of-through.question.answered` (option 1), in the
 task `amend-the-spec-to-the-re-read-of-the-correction`: settled by alberta, not
-answers given by J, and the last relayed to the spec author with no decision
-file. The second reads that the five trees are the release review's, and that
-the row itself stays on petstore's checkout. The third replaces what the first
-left unsaid, what the review passes on; it rewrites the condition of FR-10.45,
-which the rows task `144` does, and the guide does not rewrite the row.
+answers given by J, and the last recorded in no decision file. The second reads
+that the five trees are the release review's, and that the row itself stays on
+petstore's checkout. The third replaces what the first left unsaid, what the
+review passes on. The guide states the condition and writes no row.
 
 ### proc.md and the rows
 
