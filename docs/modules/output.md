@@ -115,9 +115,14 @@ for the message `café` followed by a space and the lone surrogate `\udcff`, and
 ### Reading a stream
 
 An entry is a JSON object that has the members `level`, `logger`, `time` and
-`message`. Everything else in a stream is raw text: text that does not parse as
-an object, and an object lacking any of those four members, such as a child's
-own JSON or a result.
+`message`, each a string. Everything else in a stream is raw text: text that
+does not parse as an object, an object lacking any of those four members, and
+an object where any of the four is not a string, such as a child's own JSON or
+a result. So the reader accepts only what the writer writes and needs no rule
+for formatting a number or a list. The answer is clank's
+`the-types-of-an-entrys-members.question.answered`, in the task
+`amend-the-spec-to-the-answers-on-the-open-rows`, option 2: settled by alberta,
+not an answer given by J.
 
 A reader finds entries by trying to parse an object at each `{`, not by
 splitting on newlines, and the module promises nothing about where newlines
@@ -125,17 +130,17 @@ fall between or inside entries. Today each entry is followed by one newline;
 that is a convenience to a person looking at raw output, not part of the
 contract. The rule is:
 
-- At a `{` that begins an object with the four members, the object is an
-  entry and the reader continues after it.
-- At a `{` that begins an object lacking one, the whole object is raw text and
-  the reader continues after it. An object nested inside it is not read as an
-  entry.
+- At a `{` that begins an object with the four members as strings, the object
+  is an entry and the reader continues after it.
+- At a `{` that begins an object lacking one, or holding one that is not a
+  string, the whole object is raw text and the reader continues after it. An
+  object nested inside it is not read as an entry.
 - At a `{` that does not begin an object that parses, that one character is raw
   text and the reader continues at the next.
 
 An entry is therefore found even when raw text before it ends without a
 newline, and raw text holding a `{` splits into pieces that the filter writes
-back in order. Raw text that itself contains an object with all four members is
+back in order. Raw text that itself contains an object with all four members as strings is
 read as an entry; nothing in the stream tells the two apart, and the module
 cannot prevent a child from printing one.
 
@@ -395,6 +400,12 @@ same. A child whose stdout is the data a caller wants uses `capture`.
 - The message is the line without its terminating newline. A terminating
   `\r\n` is removed whole. A last line with no newline is logged too. A `\r`
   anywhere else in a line stays in the message.
+- An empty line is logged, as an entry whose message is the empty string: a
+  child printing `a`, a blank line, then `b` gives three entries. Each newline
+  ends a line, and what follows the last newline is a line only if it holds
+  something. The answer is clank's `an-empty-line-from-a-logged-child.question.answered`,
+  in the task `amend-the-spec-to-the-answers-on-the-open-rows`, option 1:
+  settled by alberta, not an answer given by J.
 - Bytes are decoded so that none is lost: an undecodable byte becomes the lone
   surrogate `surrogateescape` gives it, which the entry carries and parses back
   to the same string (the case `evidence/probe_json.py` checks).
@@ -494,7 +505,21 @@ bypasses logging is what the ruling removes. A caller that wants a child's outpu
 file uses `capture` and writes the file, which holds the output in memory first.
 
 Removing a name breaks its callers, so the release that carries it carries
-their move.
+their move. The condition that no caller is left is held in two places, and
+neither is a test that needs a checkout beside petstore's:
+
+- A test in petstore holds that nothing in petstore's own checkout names
+  `through` from `petstore.proc`.
+- The release review (clank's task `check-the-release`) runs the search above
+  over all five trees it covered, alberta, dotfiles, petstore, `interview` and
+  `.hobby`, and records the result. The other checkouts are checked there once
+  and not by the suite, so a fresh clone passes without them.
+
+The answers are clank's `fr-10-45-where-the-condition-is-held.question.answered`
+(option 1) and `fr-10-45-which-trees.question.answered` (option 2), both in the
+task `amend-the-spec-to-the-answers-on-the-open-rows`: settled by alberta, not
+answers given by J. The second reads that the five trees are the release
+review's, and that the row itself stays on petstore's checkout.
 
 ### proc.md and the rows
 
