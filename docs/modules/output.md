@@ -11,8 +11,9 @@ requirements, tests and code are derived from this file. A line saying
 `petstore/output` group named `spec-the-output-module`,
 `amend-the-spec-to-the-review` or
 `amend-the-spec-to-the-answers-and-the-re-read`,
-`amend-the-spec-to-the-re-read-of-the-second-amendment` or
-`amend-the-spec-to-the-re-read-of-the-third-amendment`. The probes
+`amend-the-spec-to-the-re-read-of-the-second-amendment`,
+`amend-the-spec-to-the-re-read-of-the-third-amendment` or
+`amend-the-spec-to-the-stream-parameter-ruling`. The probes
 regenerate what they state when run from this tree's `.ephemera/`.
 
 A clank task is cited here by its name and its group, never by its number or
@@ -155,22 +156,25 @@ stdout carries no result (SR-OUT.2).
 
 ## Which stream
 
-Every entry goes to stderr, at every level that is enabled. There is one
-handler. The level is a member of the entry, and a reader filters by it; the
-stream does not carry it.
+Every entry goes to stderr, at every level that is enabled, unless `configure`
+is given a stream (see "configure"). There is one handler. The level is a
+member of the entry, and a reader filters by it; the stream does not carry it.
 
-The stream is looked up when each entry is written, not when `configure` is
-called, so pytest's `capsys`, `contextlib.redirect_stderr` and anything else
-that replaces `sys.stderr` sees the entry. Checked under pytest with stdout: a
-handler holding the stream it was built with lost a later test's line and wrote
-`--- Logging error ---` instead, while one that looks the stream up wrote it
-(`evidence/test_probe_capture.py`, tests b and d). Checked for stderr without
-pytest: a handler built holding `sys.stderr` wrote to the old stream after it
-was replaced, and one that looks it up wrote to the replacement
+Without a stream, the handler looks `sys.stderr` up when each entry is
+written, not when `configure` is called, so an entry follows a `sys.stderr`
+that is replaced after `configure`. Checked, run again for this amendment:
+a handler built holding `sys.stderr` wrote to the old stream after it was
+replaced, and one that looks it up wrote to the replacement
 (`evidence/probe_stderr_lookup.py` in the task `amend-the-spec-to-the-review`).
 
-Each entry is flushed when it is written, so it reaches stderr before anything
-a child started afterwards writes.
+A stream given to `configure` is held and written to whatever `sys.stderr` is.
+Checked: with a `StringIO` given and `sys.stderr` replaced by another, the
+entry was in the given stream and the replacement held nothing
+(`evidence/probe_stream_parameter.py`, case b, in the task
+`amend-the-spec-to-the-stream-parameter-ruling`).
+
+Each entry is flushed when it is written, to the stream it was written to, so
+it reaches stderr before anything a child started afterwards writes.
 
 ## When a write fails
 
@@ -194,33 +198,64 @@ with nothing buffered at exit may differ.
 
 ## configure
 
-`configure()` takes no arguments and is called by an entry point, once, before
-it logs.
+    configure(*, stream=None) -> None
 
-- It puts one handler on the root logger, writing to stderr as above, and sets
+`configure` is called by an entry point, once, before it logs.
+
+- `stream` is the text stream the handler writes to. `None`, the default,
+  means `sys.stderr` as it is at each write ("Which stream"). The module
+  flushes a given stream and never closes it.
+- It puts one handler on the root logger, writing to that stream, and sets
   the root level to INFO.
 - A program that wants DEBUG sets the root logger's level after `configure()`.
   Calling `configure()` again resets that level to INFO.
-- Called again, it replaces the handler it put there before. One record is
-  never written twice, however many times it is called.
-- It leaves every other handler alone, on the root logger and elsewhere.
-  pytest keeps its own handlers on the root logger for `caplog` and its
-  reports (four of them, counted in `test_probe_capture.py`, test d); removing
-  them would break `caplog` in an adopter's tests.
+- Called again, it replaces the handler it put there before, and the stream
+  with it: a call without `stream` writes to `sys.stderr`, not to the stream an
+  earlier call gave. One record is never written twice, however many times it
+  is called. Checked: after `configure(stream)` and then `configure()`, one
+  handler was on the root and the next entry went to `sys.stderr`
+  (`evidence/probe_stream_parameter.py`, case c).
+- It leaves every other handler alone, on the root logger and elsewhere, an
+  adopter's own included.
+- A given stream stays the handler's until `configure` is called again. If the
+  stream is closed first, the next entry is a failed write: logging's default
+  handler reported `--- Logging error ---` for it, and this module's handler
+  raises, per "When a write fails" (`evidence/probe_stream_parameter.py`,
+  case d, shows the report; the raise follows from that section). A test
+  that closes its stream calls `configure` again first.
 - Never called, logging's own last resort applies: INFO is not written at
   all, and WARNING and above reach stderr as the bare message, not as JSON.
   Checked: unconfigured, `info` wrote nothing and `warning` wrote
   `warning-line` (`evidence/run_probes.sh`, case `unconfigured`). An adopter's
-  test of its entry point catches a missing call, because the output it
-  compares never arrives.
+  test of its entry point catches a missing call, because the stream it
+  passed never receives an entry.
 
-`configure` takes no stream, against petstore's
-`docs/DECISIONS/io-defaults-go-on-the-argument.md`, which puts an IO default on
-an argument so a test can replace it. Here the stream is `sys.stderr`, which a
-test already replaces through `capsys`, and the handler looks it up at each
-write, so an argument would add a seam for something that has one. That is the
-precedent of `docs/modules/proc.md`, "Testing code that uses it": test against
-the real thing when it is cheap.
+The parameter is on `configure` and on no handler class. `configure` is the
+only way the module makes a handler and no class is public API, so a second
+route would be a second place to say the same stream. This is silo's
+`docs/DECISIONS/a-test-passes-its-own-stream-and-captures-nothing.md`, with
+petstore's `docs/DECISIONS/io-defaults-go-on-the-argument.md` for the form: code
+that writes to a standard stream takes it as a parameter that defaults to the
+real one, and a test passes its own and uses no capture tool, `capsys`,
+`redirect_stderr` and `caplog` included. The default is `None` rather than
+`sys.stderr` itself because the object is looked up at each write; a default of
+`sys.stderr` in the signature would hold the object seen at import.
+
+### Testing an entry point
+
+An entry point whose entries a test must see takes the stream and hands it on:
+
+```python
+def main(*, stream: TextIO | None = None) -> int:
+    output.configure(stream=stream)
+    ...
+```
+
+Production calls `main()`. A test calls `main(stream=buf)` with its own
+`io.StringIO`, then reads `buf.getvalue()` and finds the entries by the rule in
+"Reading a stream". The ban below does not refuse this: neither the entry
+point nor the test names `sys.stderr`. The "Usage" example, whose `main()`
+takes no stream, is a valid entry point and is not one a test can read.
 
 ### A library, and an entry point
 
@@ -257,6 +292,11 @@ probe run for the review. This is the one way raw text is not passed through
 unchanged.
 
 The filter's text is for reading. A program never reads it.
+
+The filter reads from `stdin` and writes to `stdout`, both arguments of its
+entry whose defaults are `sys.stdin` and `sys.stdout` as they are when it runs,
+so a test passes its own and uses no capture tool. Files named on the command
+line are read as above, whatever `stdin` is.
 
 ## With petstore.proc
 
@@ -487,9 +527,14 @@ in clank's `petstore/output` group, which retires `FR-6.3` with its marks.
 
 ### flush
 
-    flush() -> None
+    flush(*, stdout=None, stderr=None) -> None
 
-Flushes `sys.stdout` and `sys.stderr`, writes nothing, and needs no `configure`.
+Flushes `stdout` and `stderr`, which default to `sys.stdout` and `sys.stderr`
+as they are when it is called. It writes nothing and needs no `configure`.
+It takes the streams so that a test passes its own and sees them flushed with
+no capture tool, as silo's `a-test-passes-its-own-stream-and-captures-nothing`
+has it. The ruling says code that writes to a stream; `flush` writes nothing but
+acts on the standard streams, and a test of it could not otherwise see them.
 `wait` and `become` call it before the child starts, where `proc.py` flushed
 stdout itself (`proc.py:160`, `:166`). It exists so that `proc.py` names no
 stream: `proc.py` is not exempt from the ban in petstore's own tree (see "In
