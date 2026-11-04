@@ -409,13 +409,17 @@ same. A child whose stdout is the data a caller wants uses `capture`.
 - An empty line is logged, as an entry whose message is the empty string: a
   child printing `a`, a blank line, then `b` gives three entries. Each newline
   ends a line, and what follows the last newline is a line only if it holds
-  something. Both sentences are settled by alberta, not by J, with the empty
-  line: the second follows from one entry per line, which the answer settles
-  and FR-10.25 assumes, and alberta's settlement was relayed to the spec author.
-  The answer is clank's `an-empty-line-from-a-logged-child.question.answered`,
-  in the task `amend-the-spec-to-the-answers-on-the-open-rows`, option 1; it
-  does not state the second sentence itself. What "holds something" means for a
-  trailing `\r` or spaces is left to the rows.
+  something. The first sentence is the answer's: clank's
+  `an-empty-line-from-a-logged-child.question.answered`, in the task
+  `amend-the-spec-to-the-answers-on-the-open-rows`, option 1, settled by
+  alberta and not by J. The answer does not state the second sentence. It was
+  settled by alberta with the empty line, as a relay to the spec author that no
+  decision file records, and it follows from one entry per line as an argument:
+  a tail with nothing in it would be an entry of its own, and the first
+  sentence's `a`, blank, `b` case gives three entries, not four. FR-10.25 says
+  a last line with no newline is logged; it does not mention an empty tail.
+  What "holds something" means for a trailing `\r` or spaces is left to the
+  rows.
 - Bytes are decoded so that none is lost: an undecodable byte becomes the lone
   surrogate `surrogateescape` gives it, which the entry carries and parses back
   to the same string (the case `evidence/probe_json.py` checks).
@@ -480,10 +484,22 @@ for `through(` across the estate's repositories, are these:
   dotfiles). `run_command` passes `UPDATE_TIMEOUT`, one hour, to `wait`'s new
   `timeout` and keeps its bound.
 - alberta's four production launches (`desk.py:227`, `face.py:781`,
-  `music.py:237` and `google.py:201`) pass an open `os.devnull` for both streams
-  and want no output. Each runs its program under `setsid -f`. They move to
+  `music.py:237` and `google.py:201`) want no output. Three of them pass an
+  open `os.devnull` for both streams. The fourth does not: `face.py:781` is
+  `proc.through(command, devnull, errors)`, stdout to the null device and stderr
+  to the window's error file (alberta's FR-9.74), as alberta's tree at `171d1c6`
+  (54 dirty paths) printed it for the re-read of the correction. Each runs its
+  program under `setsid -f`. They move to
   `quietly`, not `capture`: handed a pipe, the detached program holds it open
-  and `capture` waits for it, which is the 2.00s above. `music.py` reads the
+  and `capture` waits for it, which is the 2.00s above. `face.py:781` moves to
+  plain `quietly` too, and so sends both of the child's streams to the null
+  device. Its stderr is kept by the window itself: the window redirects its own
+  fd 2 to the error file at its entry point, before anything else, so the child
+  owns its own log and no caller hands it a stream. Petstore gains no call and
+  `quietly` gains no parameter for it. The cost is alberta's, which accepts and
+  handles it: an error before that first line, such as an interpreter or import
+  failure at startup, goes to the null device. That settlement is alberta's,
+  relayed to the spec author; no decision file records it. `music.py` reads the
   status and does not ignore it; `quietly` returns it. `google.py:201` starts
   `xdg-open` (`google.py:32` is `("setsid", "-f", "xdg-open")`) and does not
   read the status. It moves to `quietly` with the other three, after petstore's
@@ -507,7 +523,8 @@ first branch of `through`, the child writing straight into a given descriptor,
 is taken for any pair of streams that both have a descriptor (`proc.py:144`).
 It had five production callers: alberta's four launches (`desk.py:227`,
 `face.py:781`, `music.py:237`, `google.py:201`), each handing it an open
-`os.devnull`, and dotfiles' `run_command`, when `update` is given real streams,
+`os.devnull` for stdout and, `face.py:781` apart, for stderr, and dotfiles'
+`run_command`, when `update` is given real streams,
 as `main` gives it `sys.stdout` and `sys.stderr`. The sixth caller, alberta's
 `test_face_window.py:518`, is a test. The search is
 
@@ -525,41 +542,102 @@ other `proc.through`. The four launches move to `quietly` and `run_command` to
 bypasses logging is what the ruling removes. A caller that wants a child's output in a
 file uses `capture` and writes the file, which holds the output in memory first.
 
-Removing a name breaks its callers, so the release that carries it carries
-their move. The condition that no caller is left is held in two places, and
-neither is a test that needs a checkout beside petstore's:
+Removing a name breaks its callers, but the callers do not move before the
+release. They move to `quietly` and `wait` after petstore's tag, because those
+calls exist only in the new release, and the entries in alberta's and dotfiles'
+inboxes (`petstore-removes-through`) say that nothing there moves before the
+tag. So the release is cut with the five production callers and the one test
+still present, and the condition is not "no caller is left", which the search
+at the release could never meet. What keeps a caller working is its pin:
+dotfiles' `pyproject.toml:16` names petstore at the tag `v0.5.0` (checked
+2026-11-04), and alberta's `pyproject.toml:19` names the same tag (alberta's
+word, not checked here). An adopter on a pinned version keeps working until it
+adopts the new one, and the one thing that would break these two is the release
+moving or replacing `v0.5.0`. The condition the release is held to is therefore
+two things, and the sentence "the release that carries it carries their move"
+is withdrawn:
+
+- The release moves or replaces no tag that a checkout pins, `v0.5.0` being the
+  one that two of them do. The release review reads `v0.5.0` on origin and
+  compares the commit it names with the commit it named before the release.
+  Where that earlier commit is recorded is not settled here; the task
+  `check-the-release` grooms it.
+- The search lists every caller that remains, and the list is complete against
+  the callers the two inbox entries name. The search decides this and no more:
+  the release passes when every caller it prints is one the entries name, and
+  fails when it prints a caller they do not name, or when the tag has moved.
+  The search cannot fail a release because callers are still present.
+
+The cost is that a caller can be broken for a time if its project moves the pin
+before it moves the call; the entries and the pin are what protect it. Two
+places hold this, and neither is a test that needs a checkout beside petstore's:
 
 - A test in petstore holds that nothing in petstore's own checkout names
   `through` from `petstore.proc`.
 - The release review (clank's task `check-the-release`) runs the search above
   over all five trees it covered, alberta, dotfiles, petstore, `interview` and
   `.hobby`, and records the result. The other checkouts are checked there once
-  and not by the suite, so a fresh clone passes without them. It runs two more
-  patterns over the same trees, because the condition is that nothing names
-  `through` from `petstore.proc`, and `proc.through` is one spelling of that:
+  and not by the suite, so a fresh clone passes without them.
 
-      grep -rn -E 'import .*\bthrough\b' <the same options and trees>
-      grep -rn -E '\bthrough\(' <the same options and trees>
+The words of the answer on where the condition is held (below) are that the
+reviewer "runs the search over them and records the result"; the search it
+names is the `grep` above. What follows is this amendment's reading of that
+search, not the answer's words, and it is an addition. The reason for it is
+what the list is for: the list is what the callers are told by, so a caller the
+`grep` does not print is a caller not told. Seven fixtures, each naming
+`through` from `petstore.proc` in a different way, were run for this
+amendment with the `grep` above and with the two bare patterns the previous
+amendment added (`import .*\bthrough\b`, `\bthrough\(`), and only the plain
+single-line import was found. Missed were: a parenthesised import with the name
+only referenced, a parenthesised import under an alias called by the alias,
+`p.through` referenced and not called, `getattr(proc, "through")`, a script with
+no `.py` name, and a file under `.ephemera`. So the two bare patterns are
+replaced by one net that does not depend on how the name is spelled:
 
-  The first finds a caller that imports the name, the second one that calls it
-  bare or through any alias of the module. Run on 2026-11-04 over dotfiles,
-  petstore, `interview` and `.hobby`, the first printed one line, petstore's
-  `tests/test_proc.py:13`, and the second four: dotfiles' `update.py:53`, which
-  is the `proc.through` line above, and petstore's `proc.py:137` (the
-  definition) and `tests/test_proc.py:56,68`. No bare-name caller outside
-  petstore's own checkout was found there; alberta's tree was not opened for
-  this run, so its two searches are the release review's to run. The three
-  patterns together do not cover a name imported in a parenthesised
-  multi-line import under an alias (`as`) and called by the alias. That is
-  accepted: the removed name fails at its call, so a caller the review missed
-  fails loudly where a kept name would have changed silently, and the review is
-  a check made once before release, not a proof.
+    grep -rIlZ -w --exclude-dir=.venv --exclude-dir=.git \
+        --exclude-dir=node_modules --exclude-dir=.mypy_cache \
+        --exclude-dir=__pycache__ 'through' <tree>... \
+      | xargs -0 grep -l -E 'petstore\.proc|from petstore import|import petstore'
+
+It lists every file, of any name and including `.ephemera`, that holds the word
+`through` and also imports from petstore. The reviewer reads the lines of each
+listed file that hold the word and records which of them name `through` from
+`petstore.proc`. It is run over alberta, dotfiles, `interview` and `.hobby`;
+petstore's own checkout is the test's. Run on 2026-11-04 over the seven
+fixtures it listed all seven. Over dotfiles, `interview` and `.hobby` it
+listed 27 files of the 11413 that hold the word. The lines holding the word in
+the listed files under `src` and `tests` were read: the only caller is
+dotfiles' `update.py:53`, whose copy in the worktree
+`.ephemera/wt/convergence-10` the same line shows; the rest use the word in
+prose. The listed notes, drafts and configuration files under `.ephemera`, `docs` and
+`.claude` were not read line by line. alberta's tree was not opened for this run, so the net's run there is
+the release review's.
+
+The `.ephemera` exclusion goes. The worktree copy of `update.py` is a caller of
+a checkout the `grep` above skips, and a scratch copy listed costs the reviewer
+a line to mark as scratch, where a caller missed costs an adopter that is not
+told. The `grep` above keeps its `--exclude-dir=.ephemera` because it is the
+answer's search as it stood, and the net is what decides the list.
+
+What the net still misses: a name built at run time, a caller that gets the
+function from a module that re-exports it without importing petstore itself, a
+binary or unreadable file, and any tree not listed. The earlier reason for
+accepting a miss, that the removed name "fails loudly at its call", is dropped:
+it let a caller break after the release, which is what the row was written to
+prevent. A missed caller is no longer broken by the release, because its pin
+holds; it meets the missing name when it moves the pin, at the import or the
+call, and the review is a check made once before the release, not a proof.
 
 The answers are clank's `fr-10-45-where-the-condition-is-held.question.answered`
-(option 1) and `fr-10-45-which-trees.question.answered` (option 2), both in the
-task `amend-the-spec-to-the-answers-on-the-open-rows`: settled by alberta, not
-answers given by J. The second reads that the five trees are the release
-review's, and that the row itself stays on petstore's checkout.
+(option 1), `fr-10-45-which-trees.question.answered` (option 2), both in the
+task `amend-the-spec-to-the-answers-on-the-open-rows`, and
+`release-condition-on-callers-of-through.question.answered` (option 1), in the
+task `amend-the-spec-to-the-re-read-of-the-correction`: settled by alberta, not
+answers given by J, and the last relayed to the spec author with no decision
+file. The second reads that the five trees are the release review's, and that
+the row itself stays on petstore's checkout. The third replaces what the first
+left unsaid, what the review passes on; it rewrites the condition of FR-10.45,
+which the rows task `144` does, and the guide does not rewrite the row.
 
 ### proc.md and the rows
 
