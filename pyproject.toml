@@ -63,6 +63,11 @@ addopts = [
     "--strict-markers",
 ]
 testpaths = ["tests"]
+# A passing test's tmp_path folder is deleted when the test ends, and one run's
+# failures stay: those are the evidence. The default keeps every folder and the
+# last three runs, which fills /tmp's inodes.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 
 # The gate's python-std-quality jig runs the suite under coverage and judges
 # each file at 80% of lines and branches; no threshold is set here.
