@@ -18,12 +18,18 @@ written, gated and tested once. The public surface is `petstore/__init__.py`:
     petstore.proc                        the one place to start another program
     petstore.metrics                     counters, measures and a recorder by name
     petstore.complexity                  tests holding code to a time or memory class
+    petstore.trace                       span records as the canonical O3 line
 
 `petstore.proc`, `petstore.metrics` and `petstore.complexity` are imported as
 modules rather than from `petstore`; metrics' `Counter` would otherwise shadow
 `collections.Counter`.
 
 petstore has no runtime dependencies.
+
+`petstore.trace` writes the line spackler's `trace` writes, byte for byte;
+`tests/data/conformance-*.jsonl` is a copy of spackler's fixture and the two
+are held to it. Exporting over OpenTelemetry is not in it yet, because the SDK
+would be petstore's first runtime dependency.
 
 `Stub` is the reason IO is testable here without a mock. Code that does IO takes
 the IO as an argument, and a test passes a stub that reaches the failure it
