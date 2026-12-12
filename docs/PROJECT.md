@@ -24,12 +24,13 @@ written, gated and tested once. The public surface is `petstore/__init__.py`:
 modules rather than from `petstore`; metrics' `Counter` would otherwise shadow
 `collections.Counter`.
 
-petstore has no runtime dependencies.
+petstore has no runtime dependencies of its own. The OpenTelemetry SDK and
+its OTLP exporter come with the optional extra `petstore[trace]`, which
+`petstore.trace`'s tracer needs and nothing else does.
 
-`petstore.trace` writes the line spackler's `trace` writes, byte for byte;
-`tests/data/conformance-*.jsonl` is a copy of spackler's fixture and the two
-are held to it. Exporting over OpenTelemetry is not in it yet, because the SDK
-would be petstore's first runtime dependency.
+`petstore.trace` writes the line spackler's `trace` writes, byte for byte, and
+exports the same spans over OTLP. `tests/data/conformance-*.jsonl` is a copy
+of spackler's fixture and the two are held to it.
 
 `Stub` is the reason IO is testable here without a mock. Code that does IO takes
 the IO as an argument, and a test passes a stub that reaches the failure it
