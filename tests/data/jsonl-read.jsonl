@@ -1,0 +1,15 @@
+{"n":1}
+not json
+
+{"n":2}
+{"a":[1,2.5,"x"],"b":null}
+null
+"just a string"
+ï»¿{"n":3}
+{"n":1e400}
+{"n":NaN}
+{"s":"ÿ"}
+  {"n":5}  
+{"long":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+[1,2]
+{"n":4}

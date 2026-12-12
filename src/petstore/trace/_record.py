@@ -50,6 +50,8 @@ _LARGEST_PLAIN = 1e21
 _TIME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(?P<fraction>\d{1,9}))?(?P<zone>Z|[+-]\d{2}:\d{2})$")
 # Go escapes these two line separators in a JSON string; Python's json does not.
 _SEPARATORS = {ord(chr(0x2028)): "\\u2028", ord(chr(0x2029)): "\\u2029"}
+# json.Marshal also escapes these, for HTML; the span line, written with HTML escaping off, does not.
+_HTML = {ord("<"): "\\u003c", ord(">"): "\\u003e", ord("&"): "\\u0026"}
 
 
 class TraceError(ValueError):
@@ -116,9 +118,10 @@ def _duration_ms(start_ns: int, end_ns: int) -> str:
     return f"{sign}{micros // 1000}.{micros % 1000:03d}"
 
 
-def _string(text: str) -> str:
-    """Write text as Go's encoding/json does with HTML escaping off."""
-    return json.dumps(text, ensure_ascii=False).translate(_SEPARATORS)
+def _string(text: str, *, html: bool = False) -> str:
+    """Write text as Go's encoding/json does, with HTML escaping off unless html is true, as json.Marshal has it."""
+    written = json.dumps(text, ensure_ascii=False).translate(_SEPARATORS)
+    return written.translate(_HTML) if html else written
 
 
 def _float(x: float) -> str:
@@ -134,7 +137,7 @@ def _float(x: float) -> str:
     return f"{mantissa}e{'-' if exponent.startswith('-') else '+'}{digits}"
 
 
-def _scalar(v: object) -> str | None:
+def _scalar(v: object, *, html: bool) -> str | None:
     """Write null, a bool, a number or a string; None for anything else."""
     match v:
         case None:
@@ -146,32 +149,32 @@ def _scalar(v: object) -> str | None:
         case int() | float():
             written = _float(float(v))
         case str():
-            written = _string(v)
+            written = _string(v, html=html)
         case _:
             return None
     return written
 
 
-def _value(v: object) -> str:
-    """Write one canonical JSON value."""
-    written = _scalar(v)
+def _value(v: object, *, html: bool = False) -> str:
+    """Write one canonical JSON value; html escapes <, > and & in strings, as Go's json.Marshal does and the span line does not."""
+    written = _scalar(v, html=html)
     if written is not None:
         return written
     match v:
         case list() | tuple():
-            return "[" + ",".join(_value(item) for item in v) + "]"
+            return "[" + ",".join(_value(item, html=html) for item in v) + "]"
         case dict():
-            return _object(v)
+            return _object(v, html=html)
     message = f"{type(v).__name__} has no JSON form"
     raise TraceError(message)
 
 
-def _object(attrs: Mapping[str, object]) -> str:
+def _object(attrs: Mapping[str, object], *, html: bool = False) -> str:
     """Write an object with its keys sorted; a key that is not a str is refused, as Go's map[string]any cannot hold one."""
     if not all(isinstance(k, str) for k in attrs):
         message = "an object key is not a string"
         raise TraceError(message)
-    return "{" + ",".join(f"{_string(k)}:{_value(attrs[k])}" for k in sorted(attrs)) + "}"
+    return "{" + ",".join(f"{_string(k, html=html)}:{_value(attrs[k], html=html)}" for k in sorted(attrs)) + "}"
 
 
 def _event(e: Event) -> str:
