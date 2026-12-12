@@ -167,7 +167,10 @@ def _value(v: object) -> str:
 
 
 def _object(attrs: Mapping[str, object]) -> str:
-    """Write an object with its keys sorted."""
+    """Write an object with its keys sorted; a key that is not a str is refused, as Go's map[string]any cannot hold one."""
+    if not all(isinstance(k, str) for k in attrs):
+        message = "an object key is not a string"
+        raise TraceError(message)
     return "{" + ",".join(f"{_string(k)}:{_value(attrs[k])}" for k in sorted(attrs)) + "}"
 
 
@@ -217,9 +220,14 @@ def _events(raw: object) -> list[dict[str, object]]:
 
 
 def _text(fields: Mapping[str, object], key: str) -> str:
-    """Read a string field, empty when absent."""
+    """Read a string field, empty when absent or null; any other type is refused, as Go's Decode refuses it."""
     value = fields.get(key)
-    return value if isinstance(value, str) else ""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        message = f"{key} is not a string"
+        raise TraceError(message)
+    return value
 
 
 def _refuse_constant(name: str) -> object:
@@ -238,13 +246,13 @@ def decode(line: str | bytes) -> Record:
         message = "not a span record: no span_id"
         raise TraceError(message)
     events = tuple(Event(_text(e, "name"), parse_time(_text(e, "time")), _attrs(e.get("attrs"))) for e in _events(fields.get("events")))
-    parent = fields.get("parent_span_id")
+    parent = _text(fields, "parent_span_id")
     return Record(
         name=_text(fields, "name"),
         kind=_text(fields, "kind"),
         trace_id=_text(fields, "trace_id"),
         span_id=_text(fields, "span_id"),
-        parent=parent if isinstance(parent, str) and parent else None,
+        parent=parent or None,
         service=_text(fields, "service"),
         host=_text(fields, "host"),
         start_ns=parse_time(_text(fields, "start")),

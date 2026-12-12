@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +18,9 @@ if TYPE_CHECKING:
 
 DATA = Path(__file__).parent / "data"
 REFUSED = 400
+# Seconds close is given, and the most it may take: the SDK alone retries a refused connection for ten.
+CLOSE_WITHIN = 0.5
+CLOSED_BY = 3.0
 
 
 def _lines(name: str) -> list[str]:
@@ -148,6 +152,19 @@ def test_otlp_is_off_without_an_endpoint(serve: Callable[[int], Collector]) -> N
     h.tracer.close()
 
     assert collector.bodies == []
+
+
+# COVERS FR-10.18 | positive
+def test_close_gives_up_at_its_timeout() -> None:
+    """An export still retrying an unreachable endpoint is abandoned at close's timeout and logged."""
+    h = harness(getenv=otlp({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:1/v1/traces"}))
+    h.tracer.start("x").end(STATUS_OK, "done")
+    began = time.monotonic()
+    h.tracer.close(timeout=CLOSE_WITHIN)
+
+    assert time.monotonic() - began < CLOSED_BY
+    assert h.kept.messages() == ["spans not exported"]
+    assert f"not finished within {CLOSE_WITHIN}s" in h.kept.records[0].__dict__["why"]
 
 
 # COVERS FR-10.12 | edge

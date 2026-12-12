@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -120,3 +121,51 @@ def test_times_keep_nanoseconds_and_offsets() -> None:
 def test_duration_is_truncated_microseconds(start: int, end: int, written: str) -> None:
     """duration_ms is whole microseconds over 1000, truncated toward zero, with three decimals."""
     assert f'"duration_ms":{written},' in encode(replace(BASE, start_ns=start, end_ns=end))
+
+
+TIMES = '"start":"2026-12-10T18:00:00Z","end":"2026-12-10T18:00:00Z"'
+
+
+# COVERS FR-10.16 | negative
+@pytest.mark.parametrize(
+    "fields",
+    [
+        '"span_id":5',
+        '"span_id":"a","name":5',
+        '"span_id":"a","kind":true',
+        '"span_id":"a","trace_id":[]',
+        '"span_id":"a","parent_span_id":7',
+        '"span_id":"a","service":{}',
+        '"span_id":"a","host":1.5',
+        '"span_id":"a","status":false',
+        '"span_id":"a","reason":0',
+        '"span_id":"a","events":[{"name":1,"time":"2026-12-10T18:00:00Z"}]',
+    ],
+)
+def test_decode_refuses_wrongly_typed_fields(fields: str) -> None:
+    """A string field holding another type is refused, as Go's Decode refuses it."""
+    with pytest.raises(TraceError, match="not a string"):
+        decode(f"{{{fields},{TIMES}}}")
+
+
+# COVERS FR-10.16 | negative
+@pytest.mark.parametrize("times", ['"start":5,"end":"2026-12-10T18:00:00Z"', '"start":"2026-12-10T18:00:00Z","end":null'])
+def test_decode_refuses_times_that_are_not_strings(times: str) -> None:
+    """A start or end that is not a string is refused; null reads as empty, which is no time."""
+    with pytest.raises(TraceError):
+        decode(f'{{"span_id":"a",{times}}}')
+
+
+# COVERS FR-10.16 | edge
+def test_decode_reads_null_string_fields_as_empty() -> None:
+    """A null string field reads as empty, and a null parent as a root, as Go reads them."""
+    record = decode(f'{{"span_id":"a","name":null,"parent_span_id":null,{TIMES}}}')
+    assert (record.name, record.parent) == ("", None)
+
+
+# COVERS FR-10.17 | negative
+@pytest.mark.parametrize("attrs", [{1: "a"}, {"a": 1, 2: "b"}, {"nested": {"ok": [{None: 1}]}}])
+def test_encode_refuses_keys_that_are_not_strings(attrs: dict[Any, object]) -> None:
+    """An attrs key that is not a str, at any depth, is refused rather than written as a line that is not JSON."""
+    with pytest.raises(TraceError, match="key is not a string"):
+        encode(replace(BASE, attrs=attrs))

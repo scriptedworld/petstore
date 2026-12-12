@@ -135,11 +135,11 @@ class _Output:
         if self._exporter is not None:
             self._exporter.add(record)
 
-    def close_exporter(self) -> None:
-        """Send what the exporter holds, logging what could not be sent."""
+    def close_exporter(self, timeout: float | None) -> None:
+        """Send what the exporter holds, within timeout seconds if given, logging what could not be sent."""
         if self._exporter is None:
             return
-        failure = self._exporter.close()
+        failure = self._exporter.close(timeout)
         if failure:
             self.log.error("spans not exported", extra={"why": failure})
 
@@ -295,9 +295,14 @@ class Tracer:
                 continue
             self._output.export(record)
 
-    def close(self) -> None:
-        """Send what the exporter holds, then close the file open_tracer opened."""
-        self._output.close_exporter()
+    def close(self, timeout: float | None = None) -> None:
+        """Send what the exporter holds, then close the file open_tracer opened.
+
+        timeout bounds the send in seconds, as the context does for Go's
+        Close; what is unsent at the deadline is dropped and logged as
+        `spans not exported`. None waits for the SDK's own export timeout.
+        """
+        self._output.close_exporter(timeout)
         if self._file is not None:
             self._file.close()
 

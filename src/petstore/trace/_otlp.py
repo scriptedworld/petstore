@@ -16,6 +16,7 @@ import json
 import math
 import re
 import threading
+import time
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
@@ -85,6 +86,7 @@ class _Watched(SpanExporter):
         self._inner = inner
         self._endpoint = endpoint
         self._lock = threading.Lock()
+        self._stopped = False
         self.failure: str | None = None
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
@@ -96,7 +98,11 @@ class _Watched(SpanExporter):
         return result
 
     def shutdown(self) -> None:
-        """Stop the OTLP exporter."""
+        """Stop the OTLP exporter once, which also ends a retry it is waiting on."""
+        with self._lock:
+            if self._stopped:
+                return
+            self._stopped = True
         self._inner.shutdown()
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
@@ -212,14 +218,24 @@ class Exporter:
             span.set_status(Status(StatusCode.ERROR, record.reason))
         span.end(end_time=record.end_ns)
 
-    def close(self) -> str | None:
-        """Flush and stop every provider, returning the first export failure, if any."""
+    def close(self, timeout: float | None = None) -> str | None:
+        """Flush and stop every provider, returning the export failures, if any.
+
+        With a timeout in seconds, a flush still running at the deadline is
+        stopped, abandoning what it had not sent, and reported as a failure.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self._lock:
             made = list(self._providers.values())
         failures = []
         for provider, watched in made:
-            provider.shutdown()
-            if watched.failure:
+            stopping = threading.Thread(target=provider.shutdown, daemon=True)
+            stopping.start()
+            stopping.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
+            if stopping.is_alive():
+                watched.shutdown()
+                failures.append(f"export to {self._endpoint} not finished within {timeout}s")
+            elif watched.failure:
                 failures.append(watched.failure)
         return "; ".join(failures) or None
 
