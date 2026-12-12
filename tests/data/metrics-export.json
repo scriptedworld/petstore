@@ -1,0 +1,35 @@
+{
+  "comment": "What a recorder sends over OTLP, decoded from the wire. before is recorded ahead of export, after once the first send has arrived; sent is the last request: each metric's points, as kind (cumulative-monotonic-sum or gauge), number (int or double), value and le.",
+  "before": [
+    {"counter": "hits", "add": 7},
+    {"measure": "load", "under": [2.0, 5.0], "observe": [1, 2, 3, 6]},
+    {"measure": "idle", "under": [1.0], "observe": []}
+  ],
+  "after": [
+    {"counter": "late", "add": 4},
+    {"measure": "wait", "under": [2.0], "observe": [1, 3]}
+  ],
+  "sent": {
+    "hits": [{"kind": "cumulative-monotonic-sum", "number": "int", "value": 7}],
+    "load.count": [{"kind": "gauge", "number": "int", "value": 4}],
+    "load.total": [{"kind": "gauge", "number": "double", "value": 12.0}],
+    "load.min": [{"kind": "gauge", "number": "double", "value": 1.0}],
+    "load.max": [{"kind": "gauge", "number": "double", "value": 6.0}],
+    "load.mean": [{"kind": "gauge", "number": "double", "value": 3.0}],
+    "load.stdev": [{"kind": "gauge", "number": "double", "value": 1.8708286933869707}],
+    "load.under": [
+      {"kind": "gauge", "number": "double", "value": 0.5, "le": 2.0},
+      {"kind": "gauge", "number": "double", "value": 0.75, "le": 5.0}
+    ],
+    "idle.count": [{"kind": "gauge", "number": "int", "value": 0}],
+    "idle.total": [{"kind": "gauge", "number": "double", "value": 0.0}],
+    "late": [{"kind": "cumulative-monotonic-sum", "number": "int", "value": 4}],
+    "wait.count": [{"kind": "gauge", "number": "int", "value": 2}],
+    "wait.total": [{"kind": "gauge", "number": "double", "value": 4.0}],
+    "wait.min": [{"kind": "gauge", "number": "double", "value": 1.0}],
+    "wait.max": [{"kind": "gauge", "number": "double", "value": 3.0}],
+    "wait.mean": [{"kind": "gauge", "number": "double", "value": 2.0}],
+    "wait.stdev": [{"kind": "gauge", "number": "double", "value": 1.0}],
+    "wait.under": [{"kind": "gauge", "number": "double", "value": 0.5, "le": 2.0}]
+  }
+}

@@ -40,6 +40,10 @@ minimum and ``quantile(1)`` the maximum.
 
 A metric works on its own as well, without a recorder.
 
+``export`` sends a recorder's counters and measures over OTLP when the
+OpenTelemetry endpoint variables are set, and does nothing when they are not.
+It is spackler's metrics.Export in Python, and needs the trace extra.
+
 Not thread-safe. Recording is a read-modify-write on a metric's state, so two
 threads recording at once can lose an update. Give each thread its own
 recorder, or guard calls with a lock of your own.
@@ -47,21 +51,27 @@ recorder, or guard calls with a lock of your own.
 
 from __future__ import annotations
 
+import importlib
 import math
+import os
+import threading
 from abc import ABC, abstractmethod
 from bisect import bisect_left, bisect_right
 from collections import deque
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
+
+from petstore import _otlpenv as otlpenv
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
     "All",
     "Counter",
     "Distribution",
+    "Exporter",
     "Last",
     "Measure",
     "Metric",
@@ -69,6 +79,7 @@ __all__ = [
     "StatsError",
     "StatsRecorder",
     "StatsSnapshot",
+    "export",
 ]
 
 
@@ -374,9 +385,14 @@ class StatsRecorder:
             raise StatsError(message)
         return measure
 
+    @property
+    def metrics(self) -> Mapping[str, Metric[Any]]:
+        """Every metric held, by name, as held now: a metric added later is not in it."""
+        return MappingProxyType(dict(self._metrics))
+
     def snapshot(self) -> StatsSnapshot:
         """Return every metric's snapshot, unaffected by later recording."""
-        return StatsSnapshot(metrics=MappingProxyType({name: metric.snapshot() for name, metric in self._metrics.items()}))
+        return StatsSnapshot(metrics=MappingProxyType({name: metric.snapshot() for name, metric in self.metrics.items()}))
 
     def reset(self) -> None:
         """Reset every metric in place, so metrics already handed out keep recording into this recorder."""
@@ -389,3 +405,94 @@ class StatsRecorder:
             message = f"{name!r} is already a {type(existing).__name__.lower()}"
             raise StatsError(message)
         return existing
+
+
+class _Sender(Protocol):
+    """The OTLP half's exporter, as Exporter uses it."""
+
+    def close(self, timeout: float | None) -> str | None:
+        """Send what is recorded now and stop, returning why the send failed, if it did."""
+
+
+class Exporter:
+    """Sends a recorder's metrics over OTLP until it is closed. One that found no endpoint sends nothing."""
+
+    def __init__(self, sender: _Sender | None) -> None:
+        """Wrap the OTLP half's exporter, or nothing when export is off."""
+        self._sender = sender
+        self._lock = threading.Lock()
+        self._closed = False
+        self._failure: str | None = None
+
+    def close(self, timeout: float | None = None) -> None:
+        """Send what is recorded now and stop sending, raising StatsError when that send fails.
+
+        timeout bounds the send in seconds, as the context does for Go's
+        Close; None waits for the SDK's own export timeout. Closing again
+        raises what the first close raised. Closing an exporter that is off
+        does nothing.
+        """
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                if self._sender is not None:
+                    self._failure = self._sender.close(timeout)
+            failure = self._failure
+        if failure is not None:
+            raise StatsError(failure)
+
+
+def export(
+    recorder: StatsRecorder,
+    service: str,
+    host: str,
+    *,
+    getenv: Callable[[str], str | None] | None = None,
+    interval: float | None = None,
+) -> Exporter:
+    """Send the metrics recorder holds over OTLP/HTTP, through the OpenTelemetry SDK's periodic reader, from service on host.
+
+    The endpoint is OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, or
+    OTEL_EXPORTER_OTLP_ENDPOINT with /v1/metrics added, each with its own
+    _HEADERS, read through getenv, os.environ.get by default; with neither
+    set, the exporter is off and does nothing. interval is how often, in
+    seconds, the metrics are sent; the default is the SDK's, a minute unless
+    OTEL_METRIC_EXPORT_INTERVAL says otherwise.
+
+    The recorder is read at every collection, through a metric producer, so
+    a metric added after export is sent from the next collection on. A
+    Counter is sent as a cumulative monotonic sum under its name; after
+    reset the sum falls, which a backend reads as a counter reset. A Measure
+    is sent as gauges named <name>.count and <name>.total, and, once it has
+    an observation, <name>.min, .max, .mean and .stdev, and <name>.under with
+    attribute le for each threshold declared with under, valued at the share
+    at or below it. Any other metric is skipped.
+
+    A non-positive interval, an endpoint that is not an http or https URL,
+    a name that is not a valid OpenTelemetry instrument name, or one two
+    metrics would both send under, raises StatsError. A metric added after
+    export with such a name cannot be refused: it is skipped, every metric
+    already sent goes on being sent, and the skip is logged once on the
+    petstore.metrics logger. Sending needs the trace extra, petstore[trace];
+    with an endpoint set and the extra missing, ImportError is raised.
+
+    The recorder is read on the SDK's own thread. Recording is not locked
+    against it, so a collection taken while a measure is recording may see
+    that observation in some of its statistics and not yet in others.
+    """
+    if interval is not None and interval <= 0:
+        message = f"an export interval must be positive, not {interval}"
+        raise StatsError(message)
+    settings = otlpenv.settings(getenv or os.environ.get, otlpenv.METRICS)
+    if settings is None:
+        return Exporter(None)
+    refused = otlpenv.endpoint_refused(settings[0])
+    if refused is not None:
+        raise StatsError(refused)
+    try:
+        otlp = importlib.import_module("petstore._metrics_otlp")
+    except ModuleNotFoundError as missing:
+        message = "OTLP export needs the OpenTelemetry SDK: install petstore[trace]"
+        raise ImportError(message) from missing
+    sender: _Sender = otlp.start(recorder, service, host, settings, interval)
+    return Exporter(sender)

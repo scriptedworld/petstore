@@ -8,8 +8,8 @@ license = "Apache-2.0"
 authors = [{ name = "J W" }]
 dependencies = []
 
-# petstore.trace exports spans over OTLP only with this extra installed;
-# without it the module still imports and writes span lines.
+# petstore.trace exports spans, and petstore.metrics metrics, over OTLP only
+# with this extra installed; without it both still import and record.
 [project.optional-dependencies]
 trace = [
     "opentelemetry-exporter-otlp-proto-http>=1.46",
