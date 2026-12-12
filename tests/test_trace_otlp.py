@@ -122,7 +122,7 @@ def test_otlp_round_trip_is_lossless(serve: Callable[[int], Collector]) -> None:
 
 # COVERS FR-11.12 | positive
 def test_otlp_goes_to_the_base_endpoint_with_its_headers(serve: Callable[[int], Collector]) -> None:
-    """A base endpoint gets /v1/traces, and its headers are read URL-decoded, skipping malformed pairs."""
+    """A base endpoint gets /v1/traces, and its headers are read percent-decoded with + kept, skipping malformed pairs."""
     collector = serve(200)
     h = harness(
         getenv=otlp(
@@ -137,7 +137,7 @@ def test_otlp_goes_to_the_base_endpoint_with_its_headers(serve: Callable[[int], 
 
     assert collector.paths == ["/v1/traces"]
     assert collector.headers[0]["api-key"] == "s ecret"
-    assert collector.headers[0]["plus"] == "a b"
+    assert collector.headers[0]["plus"] == "a+b"
     assert "bad" not in collector.headers[0]
     assert [r.name for r in collector.records()] == ["x"]
     assert h.kept.records == []

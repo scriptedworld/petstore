@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol, TypedDict, Unpack
-from urllib.parse import unquote_plus
+from urllib.parse import unquote
 
 from petstore._dirs import make_directories
 from petstore.trace._record import Event, Record, TraceError, decode, encode
@@ -83,13 +83,13 @@ def from_otlp(body: bytes) -> list[Record]:
 
 
 def _parse_headers(text: str) -> dict[str, str]:
-    """Read the OTLP header list: key=value pairs split by commas, each part URL-encoded."""
+    """Read the OTLP header list: key=value pairs split by commas, each part percent-decoded with a + kept, as spackler's otlpenv reads it."""
     headers: dict[str, str] = {}
     for pair in text.split(","):
         key, sep, value = pair.partition("=")
         key, value = key.strip(), value.strip()
         if sep and key and not _BAD_ESCAPE.search(key) and not _BAD_ESCAPE.search(value):
-            headers[unquote_plus(key)] = unquote_plus(value)
+            headers[unquote(key)] = unquote(value)
     return headers
 
 
