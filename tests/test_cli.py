@@ -7,7 +7,9 @@ import os
 import signal
 import socket
 import sys
+import sysconfig
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -24,7 +26,10 @@ from tests.test_trace_otlp import Collector
 PARENT_TP = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
 PARENT_TRACE = "ab" * 16
 PARENT_SPAN = "cd" * 8
-CHILD = Path(__file__).parent / "cli_child.py"
+ROOT = Path(__file__).resolve().parent.parent
+CHILD = ROOT / "tests" / "cli_child.py"
+# Seconds an external program that left a program of its own holding its output may take: the copies are given two.
+ABANDONED_WITHIN = 4.5
 # What the child's wait command exits with once its Cancel is cancelled.
 WAITED = 3
 # Seconds a child is given before it is killed, so a broken test ends.
@@ -586,11 +591,107 @@ def test_a_cancel_kills_the_external_program(tmp_path: Path) -> None:
     assert only(h.spans("alb")).status == STATUS_CANCELLED
 
 
-def child_argv(*args: str) -> list[str]:
-    """Return the command running the child program, under coverage when this process is, so its lines are measured."""
+# COVERS FR-17.6 | edge
+def test_a_program_left_holding_the_output_is_not_waited_for(tmp_path: Path) -> None:
+    """A program the external one started, still holding its output, holds main up for the wait delay alone."""
+    h, d = external_harness(tmp_path)
+    d.script("alb-leave", "sleep 8 & echo left")
+    began = time.monotonic()
+
+    code = alb().main(h.env(), ["leave"])
+
+    assert code == cli.EXIT_OK
+    assert time.monotonic() - began < ABANDONED_WITHIN
+    assert h.stdout.getvalue() == "left\n"
+
+
+class EndlessInput(io.StringIO):
+    """Input whose read waits until released."""
+
+    def __init__(self) -> None:
+        """Hold every read."""
+        super().__init__()
+        self.released = threading.Event()
+
+    def read(self, size: int | None = -1, /) -> str:
+        """Wait for release, then read nothing."""
+        self.released.wait()
+        return super().read(size)
+
+
+# COVERS FR-17.6 | edge
+def test_input_that_never_ends_is_not_waited_for(tmp_path: Path) -> None:
+    """A program that ends without reading input that never ends holds main up for the wait delay alone."""
+    h, d = external_harness(tmp_path)
+    d.script("alb-quiet", "exit 3")
+    stdin = EndlessInput()
+    began = time.monotonic()
+    try:
+        code = alb().main(cli.Env(stdin, h.stdout, h.stderr, h.vars.get), ["quiet"])
+    finally:
+        stdin.released.set()
+
+    assert code == OWN_COMMAND_CODE
+    assert time.monotonic() - began < ABANDONED_WITHIN
+
+
+# COVERS FR-17.6 | edge
+def test_a_text_stream_over_bytes_takes_the_bytes_as_they_are(tmp_path: Path) -> None:
+    """A text stream with a binary buffer and strict errors gets the program's bytes unchanged, after its own text."""
+    h, d = external_harness(tmp_path)
+    d.script("alb-raw", "printf 'a\\377b'")
+    raw = io.BytesIO()
+    stdout = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+    stdout.write("mine ")
+
+    code = alb().main(cli.Env(h.stdin, stdout, h.stderr, h.vars.get), ["raw"])
+
+    assert code == cli.EXIT_OK
+    assert raw.getvalue() == b"mine a\xffb"
+
+
+def child_argv(*args: str, no_site: bool = False) -> list[str]:
+    """Return the command running the child program, under coverage when this process is, so its lines are measured.
+
+    The coverage settings and data are named from this tree, so a child run
+    from another directory is measured too. no_site runs the interpreter
+    without site-packages, so only what PYTHONPATH names imports.
+    """
+    python = [sys.executable, "-S"] if no_site else [sys.executable]
     if "coverage" in sys.modules:
-        return [sys.executable, "-m", "coverage", "run", "--parallel-mode", str(CHILD), *args]
-    return [sys.executable, str(CHILD), *args]
+        measured = ["-m", "coverage", "run", "--parallel-mode", f"--rcfile={ROOT / 'pyproject.toml'}", f"--data-file={ROOT / '.coverage'}"]
+        return [*python, *measured, str(CHILD), *args]
+    return [*python, str(CHILD), *args]
+
+
+# COVERS FR-17.6 | edge
+def test_a_relative_path_entry_runs_the_file_it_found(tmp_path: Path) -> None:
+    """A PATH entry of . finds child-NAME in the working directory, and that file is the one run."""
+    d = testpath.new(tmp_path)
+    d.script("child-here", "echo ran")
+
+    finished = capture(child_argv("here"), env=child_env(tmp_path, PATH="."), cwd=d.path)
+
+    assert (finished.returncode, finished.stdout) == (cli.EXIT_OK, "ran\n"), finished.stderr
+
+
+# COVERS FR-17.11 | negative
+def test_export_without_the_trace_extra_writes_lines_alone(tmp_path: Path) -> None:
+    """An OTLP endpoint set where petstore[trace] does not import is reported, and the spans still reach the file."""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    # petstore reads its version from its installed metadata.
+    for metadata in Path(sysconfig.get_paths()["purelib"]).glob("petstore-*.dist-info"):
+        (lib / metadata.name).symlink_to(metadata)
+    if "coverage" in sys.modules:
+        (lib / "coverage").symlink_to(Path(sys.modules["coverage"].__file__ or "").parent)
+    env = child_env(tmp_path, PYTHONPATH=os.pathsep.join([str(ROOT / "src"), str(lib)]), OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:9")
+
+    finished = capture(child_argv("code", "0", no_site=True), env=env)
+
+    assert finished.returncode == cli.EXIT_OK, finished.stderr
+    assert finished.stderr.startswith("child: spans not exported: ")
+    assert only(tmp_path / "child" / cli.SPANS_FILE).name == "child code"
 
 
 def child_env(state: Path, **more: str) -> dict[str, str]:

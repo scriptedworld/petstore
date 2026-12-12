@@ -107,6 +107,8 @@ _HELP = frozenset({"help", "-h", "--help"})
 # A lower-case letter followed by lower-case letters, digits and hyphens: never a path or a flag.
 _PLAIN = re.compile(r"[a-z][a-z0-9-]*")
 _CHUNK = 65536
+# Seconds the copies of an external program's streams are given once it has ended: Go's proc WaitDelay.
+_WAIT_DELAY = 2.0
 _SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
@@ -272,7 +274,8 @@ class Program:
         for directory in (env.getenv("PATH") or "").split(os.pathsep):
             if not directory:
                 continue
-            candidate = Path(directory) / want
+            # Absolute, so the file run is the file checked, even from a relative PATH entry.
+            candidate = (Path(directory) / want).absolute()
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return str(candidate)
         return None
@@ -282,10 +285,18 @@ class Program:
         host = self._host or socket.gethostname().partition(".")[0]
         try:
             path = self._spans_path or state_home(env.getenv, self._name) / SPANS_FILE
-            return open_tracer(path, self._name, host, getenv=env.getenv)
+            return self._open_tracer(path, host, env)
         except (XdgError, OSError) as problem:
             env.stderr.write(f"{self._name}: spans not written: {problem}\n")
-        return open_tracer("", self._name, host, getenv=env.getenv, writer=_Nowhere())
+        return self._open_tracer("", host, env, writer=_Nowhere())
+
+    def _open_tracer(self, path: str | os.PathLike[str], host: str, env: Env, writer: _Nowhere | None = None) -> Tracer:
+        """Open a tracer exporting as the Env says; where export is set and petstore[trace] is not installed, report it and write lines alone."""
+        try:
+            return open_tracer(path, self._name, host, getenv=env.getenv, writer=writer)
+        except ImportError as problem:
+            env.stderr.write(f"{self._name}: spans not exported: {problem}\n")
+        return open_tracer(path, self._name, host, getenv=_unset, writer=writer)
 
     def _finish(self, tracer: Tracer, env: Env) -> None:
         """Run the shutdown hooks in order, then close the tracer, all within the flush timeout."""
@@ -361,7 +372,8 @@ def _cancelled_by_signals(cancel: Cancel) -> Iterator[None]:
         yield
     finally:
         for number, handler in before:
-            signal.signal(number, handler)
+            # None is a handler C code set, which Python cannot put back; the default is the nearest.
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
         os.close(wake_write)
         watcher.join()
         os.close(wake_read)
@@ -425,13 +437,20 @@ def _child_environment(span: Span) -> dict[str, str]:
 
 
 def _wait(child: Child[bytes], cancel: Cancel, env: Env) -> int:
-    """Copy the piped streams, kill child if cancel is cancelled, and return its status once it and the copies are done."""
+    """Copy the piped streams, kill child if cancel is cancelled, and return its status once it has ended.
+
+    The copies are given two seconds after the child ends, as Go's
+    proc gives them, since a program it started may still hold a pipe, or
+    the Env's stdin may never end. A copy still going then is abandoned and
+    writes nothing more.
+    """
+    abandoned = threading.Event()
     copies = []
     if child.stdin is not None:
-        copies.append(threading.Thread(target=_feed, args=(env.stdin, child.stdin), daemon=True))
+        copies.append(threading.Thread(target=_feed, args=(env.stdin, child.stdin, abandoned), daemon=True))
     for source, sink in ((child.stdout, env.stdout), (child.stderr, env.stderr)):
         if source is not None:
-            copies.append(threading.Thread(target=_drain, args=(source, sink), daemon=True))
+            copies.append(threading.Thread(target=_drain, args=(source, sink, abandoned), daemon=True))
     for copy in copies:
         copy.start()
     kill = functools.partial(_kill, child)
@@ -440,8 +459,10 @@ def _wait(child: Child[bytes], cancel: Cancel, env: Env) -> int:
         status = child.wait()
     finally:
         cancel.remove_done_callback(kill)
+    deadline = time.monotonic() + _WAIT_DELAY
     for copy in copies:
-        copy.join()
+        copy.join(_left(deadline))
+    abandoned.set()
     return _SIGNAL_BASE - status if status < 0 else status
 
 
@@ -451,18 +472,30 @@ def _kill(child: Child[bytes]) -> None:
         child.kill()
 
 
-def _feed(source: TextIO, sink: IO[bytes]) -> None:
-    """Copy source into a child's standard input, then close it; a child that stops reading ends the copy."""
+def _feed(source: TextIO, sink: IO[bytes], abandoned: threading.Event) -> None:
+    """Copy source into a child's standard input, then close it; a child that stops reading, or an abandoned copy, ends it."""
     with contextlib.suppress(BrokenPipeError), sink:
-        while chunk := source.read(_CHUNK):
+        while (chunk := source.read(_CHUNK)) and not abandoned.is_set():
             sink.write(chunk.encode("utf-8", "surrogateescape"))
             sink.flush()
 
 
-def _drain(source: IO[bytes], sink: TextIO) -> None:
-    """Copy a child's output into sink until the child closes it; bytes that are not UTF-8 are kept as surrogates."""
+def _drain(source: IO[bytes], sink: TextIO, abandoned: threading.Event) -> None:
+    """Copy a child's output into sink until the child closes it or the copy is abandoned.
+
+    A sink over a binary buffer, as a TextIOWrapper is, takes the bytes as
+    they are; any other takes them as text, bytes that are not UTF-8 kept as
+    surrogates.
+    """
+    raw: IO[bytes] | None = getattr(sink, "buffer", None)
     decoder = codecs.getincrementaldecoder("utf-8")("surrogateescape")
     with source:
-        while chunk := os.read(source.fileno(), _CHUNK):
-            sink.write(decoder.decode(chunk))
-        sink.write(decoder.decode(b"", final=True))
+        while (chunk := os.read(source.fileno(), _CHUNK)) and not abandoned.is_set():
+            if raw is None:
+                sink.write(decoder.decode(chunk))
+                continue
+            sink.flush()
+            raw.write(chunk)
+            raw.flush()
+        if raw is None and not abandoned.is_set():
+            sink.write(decoder.decode(b"", final=True))
