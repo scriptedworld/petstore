@@ -96,7 +96,7 @@ def exported_to(collector: Collector) -> Harness:
     return harness(getenv=otlp({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": f"{collector.url}/v1/traces"}))
 
 
-# COVERS FR-10.13 | positive
+# COVERS FR-11.13 | positive
 def test_otlp_round_trip_is_lossless(serve: Callable[[int], Collector]) -> None:
     """What is exported, read back with from_otlp, encodes to the expected line byte for byte.
 
@@ -120,7 +120,7 @@ def test_otlp_round_trip_is_lossless(serve: Callable[[int], Collector]) -> None:
         assert decode(encode(record)) == record
 
 
-# COVERS FR-10.12 | positive
+# COVERS FR-11.12 | positive
 def test_otlp_goes_to_the_base_endpoint_with_its_headers(serve: Callable[[int], Collector]) -> None:
     """A base endpoint gets /v1/traces, and its headers are read URL-decoded, skipping malformed pairs."""
     collector = serve(200)
@@ -143,7 +143,7 @@ def test_otlp_goes_to_the_base_endpoint_with_its_headers(serve: Callable[[int], 
     assert h.kept.records == []
 
 
-# COVERS FR-10.12 | negative
+# COVERS FR-11.12 | negative
 def test_otlp_is_off_without_an_endpoint(serve: Callable[[int], Collector]) -> None:
     """Headers alone send nothing."""
     collector = serve(200)
@@ -154,7 +154,7 @@ def test_otlp_is_off_without_an_endpoint(serve: Callable[[int], Collector]) -> N
     assert collector.bodies == []
 
 
-# COVERS FR-10.18 | positive
+# COVERS FR-11.18 | positive
 def test_close_gives_up_at_its_timeout() -> None:
     """An export still retrying an unreachable endpoint is abandoned at close's timeout and logged."""
     h = harness(getenv=otlp({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:1/v1/traces"}))
@@ -167,7 +167,7 @@ def test_close_gives_up_at_its_timeout() -> None:
     assert f"not finished within {CLOSE_WITHIN}s" in h.kept.records[0].__dict__["why"]
 
 
-# COVERS FR-10.12 | edge
+# COVERS FR-11.12 | edge
 def test_a_refused_export_is_logged_at_close(serve: Callable[[int], Collector]) -> None:
     """An endpoint refusing the export is logged at close, never raised to the caller of end."""
     collector = serve(REFUSED)
@@ -179,7 +179,7 @@ def test_a_refused_export_is_logged_at_close(serve: Callable[[int], Collector]) 
     assert h.kept.messages() == ["spans not exported"]
 
 
-# COVERS FR-10.12 | edge
+# COVERS FR-11.12 | edge
 def test_a_span_otlp_cannot_carry_is_written_and_not_exported(serve: Callable[[int], Collector]) -> None:
     """A line whose ids are not hex is still written, and only spans that can be exported are."""
     collector = serve(200)
@@ -193,7 +193,7 @@ def test_a_span_otlp_cannot_carry_is_written_and_not_exported(serve: Callable[[i
     assert [r.name for r in collector.records()] == ["kept"]
 
 
-# COVERS FR-10.14 | negative
+# COVERS FR-11.14 | negative
 @pytest.mark.parametrize("body", [b"\xff\xff", b"\x0a\x05\x0a\x03\x0a"])
 def test_from_otlp_refuses_what_is_not_an_export(body: bytes) -> None:
     """Bytes that are not an OTLP trace export are refused."""
@@ -201,7 +201,7 @@ def test_from_otlp_refuses_what_is_not_an_export(body: bytes) -> None:
         from_otlp(body)
 
 
-# COVERS FR-10.14 | positive
+# COVERS FR-11.14 | positive
 def test_from_otlp_reads_an_empty_export() -> None:
     """An export with no spans reads as no records."""
     assert from_otlp(b"") == []

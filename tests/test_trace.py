@@ -34,7 +34,7 @@ BASE = Record(
 )
 
 
-# COVERS FR-10.1 | positive
+# COVERS FR-11.1 | positive
 def test_conformance_fixture() -> None:
     """Each input, decoded and encoded again, is its expected line byte for byte, as spackler's is."""
     inputs, expected = _lines("conformance-in.jsonl"), _lines("conformance-out.jsonl")
@@ -43,7 +43,7 @@ def test_conformance_fixture() -> None:
         assert encode(decode(given)) == want
 
 
-# COVERS FR-10.1 | edge
+# COVERS FR-11.1 | edge
 @pytest.mark.parametrize(
     ("value", "written"),
     [
@@ -67,7 +67,7 @@ def test_values_take_the_canonical_form(value: object, written: str) -> None:
     assert encode(replace(BASE, attrs={"x": value})).endswith(f'"attrs":{{"x":{written}}}}}')
 
 
-# COVERS FR-10.1 | negative
+# COVERS FR-11.1 | negative
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), object()])
 def test_values_with_no_json_form_are_refused(value: object) -> None:
     """NaN, Inf and anything that is not JSON are refused."""
@@ -75,7 +75,7 @@ def test_values_with_no_json_form_are_refused(value: object) -> None:
         encode(replace(BASE, attrs={"x": value}))
 
 
-# COVERS FR-10.2 | negative
+# COVERS FR-11.2 | negative
 @pytest.mark.parametrize(
     "line",
     [
@@ -96,7 +96,7 @@ def test_lines_that_are_not_records_are_refused(line: str) -> None:
         decode(line)
 
 
-# COVERS FR-10.2 | positive
+# COVERS FR-11.2 | positive
 def test_decode_reads_every_field() -> None:
     """Decode keeps ids, parent, times to the nanosecond, and events."""
     record = decode(_lines("conformance-in.jsonl")[1])
@@ -105,7 +105,7 @@ def test_decode_reads_every_field() -> None:
     assert record.events[1] == Event("gave-up", parse_time("2026-12-10T17:00:00.22Z"), {})
 
 
-# COVERS FR-10.3 | positive
+# COVERS FR-11.3 | positive
 def test_times_keep_nanoseconds_and_offsets() -> None:
     """A time is whole nanoseconds, read with any offset and written in UTC with nine digits."""
     at = parse_time("2026-12-10T18:00:00.000000001+01:00")
@@ -113,7 +113,7 @@ def test_times_keep_nanoseconds_and_offsets() -> None:
     assert parse_time("2026-12-10T17:00:00-00:30") == parse_time("2026-12-10T17:30:00Z")
 
 
-# COVERS FR-10.3 | edge
+# COVERS FR-11.3 | edge
 @pytest.mark.parametrize(
     ("start", "end", "written"),
     [(0, 999, "0.000"), (0, 1_500_001_500, "1500.001"), (2 * SECOND, SECOND, "-1000.000"), (1000, 0, "-0.001")],
@@ -126,7 +126,7 @@ def test_duration_is_truncated_microseconds(start: int, end: int, written: str) 
 TIMES = '"start":"2026-12-10T18:00:00Z","end":"2026-12-10T18:00:00Z"'
 
 
-# COVERS FR-10.16 | negative
+# COVERS FR-11.16 | negative
 @pytest.mark.parametrize(
     "fields",
     [
@@ -148,7 +148,7 @@ def test_decode_refuses_wrongly_typed_fields(fields: str) -> None:
         decode(f"{{{fields},{TIMES}}}")
 
 
-# COVERS FR-10.16 | negative
+# COVERS FR-11.16 | negative
 @pytest.mark.parametrize("times", ['"start":5,"end":"2026-12-10T18:00:00Z"', '"start":"2026-12-10T18:00:00Z","end":null'])
 def test_decode_refuses_times_that_are_not_strings(times: str) -> None:
     """A start or end that is not a string is refused; null reads as empty, which is no time."""
@@ -156,14 +156,14 @@ def test_decode_refuses_times_that_are_not_strings(times: str) -> None:
         decode(f'{{"span_id":"a",{times}}}')
 
 
-# COVERS FR-10.16 | edge
+# COVERS FR-11.16 | edge
 def test_decode_reads_null_string_fields_as_empty() -> None:
     """A null string field reads as empty, and a null parent as a root, as Go reads them."""
     record = decode(f'{{"span_id":"a","name":null,"parent_span_id":null,{TIMES}}}')
     assert (record.name, record.parent) == ("", None)
 
 
-# COVERS FR-10.17 | negative
+# COVERS FR-11.17 | negative
 @pytest.mark.parametrize("attrs", [{1: "a"}, {"a": 1, 2: "b"}, {"nested": {"ok": [{None: 1}]}}])
 def test_encode_refuses_keys_that_are_not_strings(attrs: dict[Any, object]) -> None:
     """An attrs key that is not a str, at any depth, is refused rather than written as a line that is not JSON."""

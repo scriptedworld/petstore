@@ -114,7 +114,7 @@ def harness(writer: Writer | None = None, getenv: Callable[[str], str | None] = 
     return Harness(tracer, spans, kept)
 
 
-# COVERS FR-10.4 | positive
+# COVERS FR-11.4 | positive
 def test_span_is_written_once_when_it_ends() -> None:
     """A span writes one line at its first end, carrying its events; a second end and a late event change nothing."""
     h = harness()
@@ -137,7 +137,7 @@ def test_span_is_written_once_when_it_ends() -> None:
     h.tracer.close()
 
 
-# COVERS FR-10.5 | positive
+# COVERS FR-11.5 | positive
 def test_caller_chooses_ids_and_parent() -> None:
     """Ids and a parent given at start are the span's, in its traceparent and its line."""
     h = harness()
@@ -150,7 +150,7 @@ def test_caller_chooses_ids_and_parent() -> None:
     assert (record.trace_id, record.span_id, record.parent) == ("ab" * 16, "cd" * 8, "ef" * 8)
 
 
-# COVERS FR-10.5 | edge
+# COVERS FR-11.5 | edge
 def test_ids_are_made_when_not_given() -> None:
     """An id not given, or given empty, is made new: 32 and 16 hex digits."""
     h = harness()
@@ -163,7 +163,7 @@ def test_ids_are_made_when_not_given() -> None:
     assert new_trace_id() != new_trace_id()
 
 
-# COVERS FR-10.6 | negative
+# COVERS FR-11.6 | negative
 def test_missing_reason_is_written_unstated_and_logged() -> None:
     """A span ended with an empty reason is written as unstated, with an error line naming it."""
     h = harness()
@@ -174,7 +174,7 @@ def test_missing_reason_is_written_unstated_and_logged() -> None:
     assert (logged.levelno, logged.getMessage(), logged.__dict__["span"]) == (logging.ERROR, "span ended without a reason", "quiet")
 
 
-# COVERS FR-10.7 | positive
+# COVERS FR-11.7 | positive
 def test_append_keeps_lines_as_given() -> None:
     """A line of JSON, record or not, is written exactly as given, spacing and number form kept."""
     h = harness()
@@ -184,7 +184,7 @@ def test_append_keeps_lines_as_given() -> None:
     assert h.kept.records == []
 
 
-# COVERS FR-10.7 | negative
+# COVERS FR-11.7 | negative
 def test_append_drops_what_is_not_one_line_of_json() -> None:
     """A line that is not JSON, spans two lines, or holds NaN is dropped, each with an error line."""
     h = harness()
@@ -205,7 +205,7 @@ def test_append_drops_what_is_not_one_line_of_json() -> None:
     assert h.kept.messages() == ["span line dropped"] * len(dropped)
 
 
-# COVERS FR-10.7 | edge
+# COVERS FR-11.7 | edge
 def test_append_takes_lines_not_one_line() -> None:
     """A number of any length is kept; one str is refused rather than read a character at a time."""
     h = harness()
@@ -217,7 +217,7 @@ def test_append_takes_lines_not_one_line() -> None:
     assert h.spans.getvalue() == long_number + b"\n"
 
 
-# COVERS FR-10.8 | negative
+# COVERS FR-11.8 | negative
 def test_unencodable_span_is_logged_not_written() -> None:
     """A span whose attrs or events hold a value with no JSON form is logged and not written."""
     h = harness()
@@ -233,7 +233,7 @@ def test_unencodable_span_is_logged_not_written() -> None:
     assert [r.__dict__["span"] for r in h.kept.records] == ["nan", "object", "huge", "event"]
 
 
-# COVERS FR-10.8 | edge
+# COVERS FR-11.8 | edge
 def test_a_failed_write_is_logged() -> None:
     """A write the device refuses is logged, not raised to the caller of end."""
     with Path("/dev/full").open("wb", buffering=0) as full:
@@ -243,7 +243,7 @@ def test_a_failed_write_is_logged() -> None:
     assert h.kept.messages() == ["span not written"]
 
 
-# COVERS FR-10.8 | edge
+# COVERS FR-11.8 | edge
 def test_a_span_ended_after_close_or_past_9999_is_logged(tmp_path: Path) -> None:
     """A span ended after its tracer closed its file, or at a time with no RFC 3339 form, is logged, not raised."""
     kept = Kept()
@@ -261,13 +261,13 @@ def test_a_span_ended_after_close_or_past_9999_is_logged(tmp_path: Path) -> None
     assert spans.getvalue() == b""
 
 
-# COVERS FR-10.9 | positive
+# COVERS FR-11.9 | positive
 def test_parse_traceparent_reads_both_ids() -> None:
     """A version 00 traceparent gives its trace id and parent span id."""
     assert parse_traceparent(f"00-{'ab' * 16}-{'cd' * 8}-01") == ("ab" * 16, "cd" * 8)
 
 
-# COVERS FR-10.9 | negative
+# COVERS FR-11.9 | negative
 @pytest.mark.parametrize(
     "traceparent",
     [
@@ -286,7 +286,7 @@ def test_parse_traceparent_refuses_others(traceparent: str) -> None:
     assert parse_traceparent(traceparent) is None
 
 
-# COVERS FR-10.10 | positive
+# COVERS FR-11.10 | positive
 def test_open_appends_to_a_file_in_a_new_directory(tmp_path: Path) -> None:
     """open_tracer makes the directory owner-only, makes the file owner-only, and appends after what was there."""
     fresh = tmp_path / "new" / "logs" / "spans.jsonl"
@@ -304,7 +304,7 @@ def test_open_appends_to_a_file_in_a_new_directory(tmp_path: Path) -> None:
     assert [decode(line).name for line in lines] == ["x", "y"]
 
 
-# COVERS FR-10.10 | negative
+# COVERS FR-11.10 | negative
 def test_open_refuses_a_path_it_cannot_append_to(tmp_path: Path) -> None:
     """A path under a file, or a path that is a directory, is refused at open."""
     blocked = tmp_path / "file"
@@ -315,7 +315,7 @@ def test_open_refuses_a_path_it_cannot_append_to(tmp_path: Path) -> None:
         open_tracer(tmp_path, "s", "h", getenv=quiet)
 
 
-# COVERS FR-10.11 | positive
+# COVERS FR-11.11 | positive
 def test_spans_are_safe_across_threads() -> None:
     """Events racing end from many threads still give one whole line per span."""
     h = harness()
@@ -331,7 +331,7 @@ def test_spans_are_safe_across_threads() -> None:
     assert [decode(line).name for line in h.written()] == ["s"] * SPANS
 
 
-# COVERS FR-10.15 | positive
+# COVERS FR-11.15 | positive
 def test_trace_imports_and_writes_without_the_extra(tmp_path: Path) -> None:
     """With no OpenTelemetry installed, the module imports and writes; asking for OTLP raises ImportError naming the extra."""
     site = tmp_path / "site" / "petstore-0.0.0.dist-info"
