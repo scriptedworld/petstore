@@ -295,6 +295,7 @@ def test_open_appends_to_a_file_in_a_new_directory(tmp_path: Path) -> None:
     tracer.close()
     assert stat.S_IMODE(fresh.stat().st_mode) == OWNER_ONLY_FILE
     assert stat.S_IMODE(fresh.parent.stat().st_mode) == OWNER_ONLY_DIRECTORY
+    assert stat.S_IMODE(fresh.parent.parent.stat().st_mode) == OWNER_ONLY_DIRECTORY
     assert fresh.read_bytes().startswith(b'{"name":"x"')
 
     tracer = open_tracer(fresh, "svc", "host", getenv=quiet)

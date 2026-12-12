@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol, TypedDict, Unpack
 from urllib.parse import unquote_plus
 
+from petstore._dirs import make_directories
 from petstore.trace._record import Event, Record, TraceError, decode, encode
 
 if TYPE_CHECKING:
@@ -107,7 +108,7 @@ def _settings(getenv: Callable[[str], str | None]) -> tuple[str, dict[str, str]]
 def _open_append(path: str | os.PathLike[str]) -> BinaryIO:
     """Open path for appending, mode 0600, making its directory."""
     target = Path(path)
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_directories(target.parent)
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o600)
     return os.fdopen(descriptor, "ab", buffering=0)
 

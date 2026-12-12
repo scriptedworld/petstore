@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import codecs
 import contextlib
-import errno
 import json
 import math
 import os
@@ -49,6 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, overload
 
+from petstore._dirs import make_directories
 from petstore.trace._record import _value
 
 if TYPE_CHECKING:
@@ -134,20 +134,6 @@ def marshal(value: object) -> bytes:
     except RecursionError:
         message = "jsonl: the value nests too deep, or holds itself"
         raise JsonlError(message) from None
-
-
-def _make_directories(directory: Path) -> None:
-    """Make directory and each missing parent, every one mode 0700."""
-    missing: list[Path] = []
-    at = directory
-    while not at.exists() and at != at.parent:
-        missing.append(at)
-        at = at.parent
-    for path in reversed(missing):
-        with contextlib.suppress(FileExistsError):
-            path.mkdir(mode=0o700)
-    if not directory.is_dir():
-        raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(directory))
 
 
 def _open_file(directory: int, name: str, perm: int) -> tuple[int, int, bool]:
@@ -274,7 +260,7 @@ def open_writer(path: str | os.PathLike[str], perm: int, *, rotate: Rotate | Non
         message = f"jsonl: Rotate needs max_bytes at least 1 and keep at least 0: Rotate({rotate.max_bytes}, {rotate.keep})"
         raise RotateError(message)
     target = Path(os.path.normpath(path))
-    _make_directories(target.parent)
+    make_directories(target.parent)
     return Writer(os.open(target.parent, _DIRECTORY), target.name, perm, rotate, span)
 
 
