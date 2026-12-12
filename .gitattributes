@@ -1,0 +1,2 @@
+# Fixtures held byte for byte against Go: a CRLF line in one is part of what it tests.
+tests/data/jsonl-*.jsonl -text

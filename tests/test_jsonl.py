@@ -103,6 +103,10 @@ def test_open_makes_each_missing_directory_private(tmp_path: Path) -> None:
     for directory in (tmp_path / "c", tmp_path / "c" / "d"):
         assert stat.S_IMODE(directory.stat().st_mode) == PRIVATE_DIRECTORY
     assert stat.S_IMODE(fresh.stat().st_mode) == GROUP_READABLE
+    # Setuid, setgid and sticky in perm do not reach the file, as Go's FileMode cannot carry them there.
+    special = tmp_path / "special.jsonl"
+    jsonl.open_writer(special, 0o4000 | GROUP_READABLE).close()
+    assert stat.S_IMODE(special.stat().st_mode) == GROUP_READABLE
 
 
 # COVERS FR-13.1 | negative
@@ -328,6 +332,8 @@ def test_append_and_close_after_close_are_refused(tmp_path: Path) -> None:
 def test_read_yields_what_the_shared_fixture_says(tmp_path: Path) -> None:
     """Verify the shared read fixture yields the values and counts Go's jsonl yields for it."""
     want = json.loads((DATA / "jsonl-read.want.json").read_text())
+    fixture = (DATA / "jsonl-read.jsonl").read_bytes()
+    assert b'{"n":2}\r\n' in fixture, "the fixture's CRLF line was normalised away"
     span, out = spanned()
     with (DATA / "jsonl-read.jsonl").open("rb") as stream:
         got = list(jsonl.read(stream, max_line=want["max_line"], span=span))
@@ -345,6 +351,16 @@ def test_read_skips_lines_that_do_not_decode() -> None:
     first = jsonl.read(io.BytesIO(b'{"n":1}\n{"n":2}\n'), rec)
     assert next(first) == 1
     first.close()
+
+
+# Strings and numbers read as Go reads them into an any.
+#
+# COVERS FR-13.6 | edge
+def test_read_takes_bad_text_and_huge_numbers_as_go_does() -> None:
+    """Verify each bad UTF-8 byte and each lone surrogate escape reads as U+FFFD, and a number past float64 is skipped."""
+    replacement = chr(0xFFFD)
+    stream = b'{"s":"\xf0\x9f\x98"}\n["\\udc00\\ud83d\\ude00"]\n' + b"-1" + b"0" * 400 + b"\n1e-400\n"
+    assert list(jsonl.read(io.BytesIO(stream))) == [{"s": replacement * 3}, [replacement + chr(0x1F600)], 0.0]
 
 
 # COVERS FR-13.7 | positive
@@ -410,7 +426,7 @@ def test_a_read_error_is_raised_once_and_ends(tmp_path: Path) -> None:
         got.extend(jsonl.read(stream, rec, span=span))
     span.end(STATUS_OK, "read")
     assert got == [1]
-    assert events(out) == [("jsonl.read", {"lines": 1, "skipped": 0, "too_long": 0})]
+    assert events(out) == [("jsonl.read", {"lines": 1, "skipped": 1, "too_long": 0})]
 
 
 # COVERS FR-13.9 | positive

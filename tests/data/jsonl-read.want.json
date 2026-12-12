@@ -1,5 +1,5 @@
 {
-  "max_line": 40,
+  "max_line": 450,
   "yielded": [
     {
       "n": 1
@@ -28,10 +28,16 @@
       2
     ],
     {
+      "s": "\ufffd"
+    },
+    {
+      "s": "\ufffd\ufffd"
+    },
+    {
       "n": 4
     }
   ],
-  "lines": 9,
-  "skipped": 5,
+  "lines": 11,
+  "skipped": 6,
   "too_long": 1
 }

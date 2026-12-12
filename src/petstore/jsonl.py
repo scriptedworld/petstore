@@ -37,11 +37,13 @@ records one `jsonl.read` at the end with the counts.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import errno
 import json
 import math
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,9 +58,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEFAULT_MAX_LINE",
+    "Chunks",
     "ClosedError",
     "JsonlError",
-    "Lines",
     "Rotate",
     "RotateError",
     "Writer",
@@ -73,6 +75,21 @@ DEFAULT_MAX_LINE = 16 << 20
 _CHUNK = 64 << 10
 _OPEN = os.O_CREAT | os.O_APPEND | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+# Only these bits of perm reach the file: Go's FileMode keeps setuid, setgid and sticky elsewhere.
+_PERMISSION_BITS = 0o777
+_REPLACEMENT = chr(0xFFFD)
+_SURROGATE = re.compile(f"[{chr(0xD800)}-{chr(0xDFFF)}]")
+_GO_UTF8 = "petstore.jsonl.go-utf8"
+
+
+def _one_byte_at_a_time(problem: UnicodeError) -> tuple[str, int]:
+    """Replace one bad byte with U+FFFD and go on from the next, as Go's decoder does; Python's replace takes a whole bad sequence."""
+    if not isinstance(problem, UnicodeDecodeError):
+        raise problem
+    return _REPLACEMENT, problem.start + 1
+
+
+codecs.register_error(_GO_UTF8, _one_byte_at_a_time)
 
 
 class JsonlError(ValueError):
@@ -95,11 +112,11 @@ class Rotate:
     keep: int
 
 
-class Lines(Protocol):
-    """What read takes: a binary stream that reads up to a given count of bytes, stopping after a newline."""
+class Chunks(Protocol):
+    """What read takes: a binary stream, such as a file opened "rb" or a BytesIO."""
 
-    def readline(self, size: int = -1, /) -> bytes:
-        """Read up to size bytes, through the first newline."""
+    def read1(self, size: int = -1, /) -> bytes:
+        """Return up to size bytes, what is held or one read's worth, and b"" at the end."""
 
 
 def marshal(value: object) -> bytes:
@@ -135,7 +152,7 @@ def _make_directories(directory: Path) -> None:
 
 def _open_file(directory: int, name: str, perm: int) -> tuple[int, int, bool]:
     """Open name in directory to append; return it, its size, and whether it ends mid-line."""
-    descriptor = os.open(name, _OPEN, perm, dir_fd=directory)
+    descriptor = os.open(name, _OPEN, perm & _PERMISSION_BITS, dir_fd=directory)
     try:
         size = os.fstat(descriptor).st_size
         cut = size > 0 and os.pread(descriptor, 1, size - 1) != b"\n"
@@ -274,9 +291,32 @@ def _finite(text: str) -> float:
     return x
 
 
+def _whole(text: str) -> int:
+    """Read a JSON integer, refusing one past float64's range, as Go's any holds it."""
+    n = int(text)
+    try:
+        float(n)
+    except OverflowError:
+        raise ValueError(text) from None
+    return n
+
+
+def _go_strings(v: object) -> object:
+    """Replace each lone surrogate in v's strings with U+FFFD, as Go reads an escape that is half a surrogate pair."""
+    match v:
+        case str():
+            return _SURROGATE.sub(_REPLACEMENT, v)
+        case list():
+            return [_go_strings(item) for item in v]
+        case dict():
+            return {_go_strings(k): _go_strings(item) for k, item in v.items()}
+    return v
+
+
 def _parse(line: bytes) -> object:
     """Read one line of JSON as Go's json.Unmarshal reads it into an any; ValueError when it does not decode."""
-    return json.loads(line.decode("utf-8", "replace"), parse_constant=_refuse, parse_float=_finite)
+    parsed = json.loads(line.decode("utf-8", _GO_UTF8), parse_constant=_refuse, parse_float=_finite, parse_int=_whole)
+    return _go_strings(parsed) if b"\\u" in line else parsed
 
 
 @dataclass
@@ -288,40 +328,104 @@ class _Counts:
     too_long: int = 0
 
 
-def _next(stream: Lines, limit: int) -> tuple[bytes, bool, bool]:
-    """Read one line without its newline or CRLF; return it, whether there was one, and whether it ran past limit.
+@dataclass
+class _Line:
+    """One line as read.
 
-    A line longer than limit is read to its end and dropped, so memory stays
-    near limit however long the line. Part way through, one byte over limit
-    is allowed for a carriage return not yet known to end the line.
+    Its bytes without the line end, whether any byte was read, whether it ran
+    past the limit, whether the stream ended, and the error that cut it short.
     """
-    line = b""
-    read = long = False
-    while True:
-        part = stream.readline(_CHUNK)
-        read = read or bool(part)
-        if not long:
-            line += part
-            if len(line.removesuffix(b"\n")) > limit + 1:
-                long, line = True, b""
-        if part and not part.endswith(b"\n"):
-            continue
-        line = line.removesuffix(b"\n").removesuffix(b"\r")
-        if len(line) > limit:
-            long, line = True, b""
-        return line, read, long
+
+    text: bytes = b""
+    read: bool = False
+    long: bool = False
+    end: bool = False
+    problem: OSError | None = None
+
+
+class _Reader:
+    """Splits a stream into lines, holding what one read returned past the line it needed."""
+
+    def __init__(self, stream: Chunks) -> None:
+        """Read from stream."""
+        self._stream = stream
+        self._held = b""
+
+    def line(self, limit: int) -> _Line:
+        """Read one line.
+
+        A line longer than limit is read to its end and dropped, so memory
+        stays near limit however long the line. Part way through, one byte
+        over limit is allowed for a carriage return not yet known to end the
+        line. Bytes a read returned before an error are kept, so the line the
+        error cut short is seen and counted.
+        """
+        got = _Line()
+        while True:
+            newline = self._held.find(b"\n") + 1
+            cut = newline or len(self._held)
+            _add(got, self._held[:cut], limit)
+            self._held = self._held[cut:]
+            if newline:
+                return _finish(got, limit)
+            try:
+                self._held = self._stream.read1(_CHUNK)
+            except OSError as problem:
+                got.problem = problem
+                return got
+            if not self._held:
+                got.end = True
+                return _finish(got, limit)
+
+
+def _add(got: _Line, part: bytes, limit: int) -> None:
+    """Add part to got, dropping the text once it is past limit with room for a carriage return."""
+    got.read = got.read or bool(part)
+    if not got.long:
+        got.text += part
+        if len(got.text.removesuffix(b"\n")) > limit + 1:
+            got.long, got.text = True, b""
+
+
+def _finish(got: _Line, limit: int) -> _Line:
+    """Take the line end off got's text and judge its length against limit."""
+    got.text = got.text.removesuffix(b"\n").removesuffix(b"\r")
+    if len(got.text) > limit:
+        got.long, got.text = True, b""
+    return got
+
+
+_SKIPPED = object()
+
+
+def _decode[T](got: _Line, decode: Callable[[object], T] | None, counts: _Counts) -> object:
+    """Count one line and return its value, or _SKIPPED for a line too long, cut short by an error, or that does not decode."""
+    if got.long:
+        counts.too_long += 1
+        return _SKIPPED
+    if got.problem is not None:
+        counts.skipped += 1
+        return _SKIPPED
+    try:
+        parsed = _parse(got.text)
+        value = parsed if decode is None else decode(parsed)
+    except ValueError, TypeError, LookupError, RecursionError:
+        counts.skipped += 1
+        return _SKIPPED
+    counts.lines += 1
+    return value
 
 
 @overload
-def read(stream: Lines, *, max_line: int = ..., span: Span | None = ...) -> Generator[object]: ...
+def read(stream: Chunks, *, max_line: int = ..., span: Span | None = ...) -> Generator[object]: ...
 
 
 @overload
-def read[T](stream: Lines, decode: Callable[[object], T], *, max_line: int = ..., span: Span | None = ...) -> Generator[T]: ...
+def read[T](stream: Chunks, decode: Callable[[object], T], *, max_line: int = ..., span: Span | None = ...) -> Generator[T]: ...
 
 
 def read[T](
-    stream: Lines,
+    stream: Chunks,
     decode: Callable[[object], T] | None = None,
     *,
     max_line: int = DEFAULT_MAX_LINE,
@@ -333,27 +437,25 @@ def read[T](
     TypeError or LookupError, is skipped and counted, as is one longer than
     max_line bytes without its line end; max_line below 1 keeps
     DEFAULT_MAX_LINE. An OSError reading stream is raised once and ends the
-    iteration. With span, one `jsonl.read` event records the counts when the
+    iteration; the line it cut short is skipped and counted. Strings read as
+    Go reads them: a bad UTF-8 byte or a lone surrogate escape becomes
+    U+FFFD, and a number past float64's range does not decode. With span, one `jsonl.read` event records the counts when the
     iteration ends, however it ends.
     """
     limit = max_line if max_line >= 1 else DEFAULT_MAX_LINE
     counts = _Counts()
+    reader = _Reader(stream)
     try:
         while True:
-            line, was_read, long = _next(stream, limit)
-            if not was_read:
+            got = reader.line(limit)
+            if got.read:
+                value = _decode(got, decode, counts)
+                if value is not _SKIPPED:
+                    yield value
+            if got.problem is not None:
+                raise got.problem
+            if got.end:
                 return
-            if long:
-                counts.too_long += 1
-                continue
-            try:
-                parsed = _parse(line)
-                value = parsed if decode is None else decode(parsed)
-            except ValueError, TypeError, LookupError, RecursionError:
-                counts.skipped += 1
-                continue
-            counts.lines += 1
-            yield value
     finally:
         if span is not None:
             span.event("jsonl.read", {"lines": counts.lines, "skipped": counts.skipped, "too_long": counts.too_long})
