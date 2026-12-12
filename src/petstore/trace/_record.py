@@ -25,9 +25,6 @@ programs alike:
 
 spackler's ``trace/testdata/conformance-*.jsonl`` fixes the form; the tests
 here read a copy of it.
-
-Exporting spans over OpenTelemetry is not here yet: it needs the
-OpenTelemetry SDK, and petstore has no runtime dependencies.
 """
 
 from __future__ import annotations
@@ -209,6 +206,16 @@ def _attrs(raw: object) -> dict[str, object]:
     return raw
 
 
+def _events(raw: object) -> list[dict[str, object]]:
+    """Read the events array; absent or null is none, and each event must be an object."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(e, dict) for e in raw):
+        message = "events is not an array of objects"
+        raise TraceError(message)
+    return raw
+
+
 def _text(fields: Mapping[str, object], key: str) -> str:
     """Read a string field, empty when absent."""
     value = fields.get(key)
@@ -230,8 +237,7 @@ def decode(line: str | bytes) -> Record:
     if not isinstance(fields, dict) or not fields.get("span_id"):
         message = "not a span record: no span_id"
         raise TraceError(message)
-    raw_events = fields.get("events") or []
-    events = tuple(Event(_text(e, "name"), parse_time(_text(e, "time")), _attrs(e.get("attrs"))) for e in raw_events)
+    events = tuple(Event(_text(e, "name"), parse_time(_text(e, "time")), _attrs(e.get("attrs"))) for e in _events(fields.get("events")))
     parent = fields.get("parent_span_id")
     return Record(
         name=_text(fields, "name"),

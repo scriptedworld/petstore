@@ -8,6 +8,14 @@ license = "Apache-2.0"
 authors = [{ name = "J W" }]
 dependencies = []
 
+# petstore.trace exports spans over OTLP only with this extra installed;
+# without it the module still imports and writes span lines.
+[project.optional-dependencies]
+trace = [
+    "opentelemetry-exporter-otlp-proto-http>=1.46",
+    "opentelemetry-sdk>=1.46",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -26,11 +34,16 @@ dev = [
     "coverage>=7.10",
     "interrogate>=1.7.0",
     "mypy>=1.17.1",
+    # the trace extra, so the suite exports over OTLP and reads it back
+    "opentelemetry-exporter-otlp-proto-http>=1.46",
+    "opentelemetry-sdk>=1.46",
     "pre-commit>=4.6.2",
     "pylint>=3.3.8",
     "pytest>=8.4.1",
     "ruff>=0.12.10",
     "rust-just==1.58.0",
+    # mypy's view of google.protobuf, which petstore.trace's OTLP half imports
+    "types-protobuf>=6",
     "vulture>=2.14",
     # toolbox's adapters import wrench and yaml from the python3 on PATH, which
     # is this environment's: `just checks` runs bolt under `uv run --locked`.

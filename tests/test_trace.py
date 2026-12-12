@@ -85,6 +85,8 @@ def test_values_with_no_json_form_are_refused(value: object) -> None:
         '{"span_id":"a","start":"2026-13-10T18:00:00Z","end":"2026-12-10T18:00:00Z"}',
         '{"span_id":"a","start":"2026-12-10T18:00:00Z","end":"2026-12-10T18:00:00Z","attrs":[1]}',
         '{"span_id":"a","start":"2026-12-10T18:00:00Z","end":"2026-12-10T18:00:00Z","attrs":{"a":NaN}}',
+        '{"span_id":"a","start":"2026-12-10T18:00:00Z","end":"2026-12-10T18:00:00Z","events":[1]}',
+        '{"span_id":"a","start":"2026-12-10T18:00:00Z","end":"2026-12-10T18:00:00Z","events":{"a":{}}}',
     ],
 )
 def test_lines_that_are_not_records_are_refused(line: str) -> None:
