@@ -14,9 +14,13 @@ or a semicolon is one argument, not two commands.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import select
+import signal
 import subprocess  # nosec B404
 import sys
+import threading
 from typing import IO, TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, TypedDict, Unpack, overload
 
 if TYPE_CHECKING:
@@ -49,6 +53,11 @@ Result = subprocess.CompletedProcess
 TimeoutExpired = subprocess.TimeoutExpired
 
 _Stream = IO[str] | int | None
+
+# How far a signal sent through a process descriptor reaches. The second is
+# the kernel's PIDFD_SIGNAL_PROCESS_GROUP, which signal does not name.
+_ALONE = 0
+_GROUP = 1 << 2
 
 
 class _Where(NamedTuple):
@@ -111,23 +120,62 @@ def _start(cmd: Sequence[str], *, text: bool, **start: Unpack[_StartArgs]) -> Ch
     )
 
 
-@overload
-def spawn(cmd: Sequence[str], *, text: Literal[False], **start: Unpack[_StartArgs]) -> Child[bytes]: ...
+def _set_deadline(child: Child[Any], timeout: float, reach: int) -> None:
+    """Have a thread kill child, as far as reach says, if it still runs after timeout.
+
+    The child is held by a descriptor, not by its number: the caller may wait
+    for it at any moment, after which the number can be another process's.
+    """
+    try:
+        held = os.pidfd_open(child.pid)
+        try:
+            # Signal 0 does nothing, and fails here if the kernel lacks reach.
+            signal.pidfd_send_signal(held, 0, None, reach)
+        except OSError:
+            os.close(held)
+            raise
+    except OSError:
+        child.kill()
+        child.wait()
+        raise
+    threading.Thread(target=_end_at_deadline, args=(held, timeout, reach), daemon=True).start()
+
+
+def _end_at_deadline(held: int, timeout: float, reach: int) -> None:
+    """Kill the process held, unless it ends before timeout has passed."""
+    try:
+        ended = select.poll()
+        ended.register(held, select.POLLIN)
+        if not ended.poll(timeout * 1000):
+            # It can still end between the look and the kill.
+            with contextlib.suppress(ProcessLookupError):
+                signal.pidfd_send_signal(held, signal.SIGKILL, None, reach)
+    finally:
+        os.close(held)
 
 
 @overload
-def spawn(cmd: Sequence[str], *, text: Literal[True] = True, **start: Unpack[_StartArgs]) -> Child[str]: ...
+def spawn(cmd: Sequence[str], *, text: Literal[False], timeout: float | None = None, **start: Unpack[_StartArgs]) -> Child[bytes]: ...
 
 
-def spawn(cmd: Sequence[str], *, text: bool = True, **start: Unpack[_StartArgs]) -> Child[str] | Child[bytes]:
+@overload
+def spawn(cmd: Sequence[str], *, text: Literal[True] = True, timeout: float | None = None, **start: Unpack[_StartArgs]) -> Child[str]: ...
+
+
+def spawn(cmd: Sequence[str], *, text: bool = True, timeout: float | None = None, **start: Unpack[_StartArgs]) -> Child[str] | Child[bytes]:
     """Start cmd and return the running child at once, without waiting for it.
 
     The child is the caller's: to write to while it runs, to wait for, to
-    signal, or to leave running. Nothing here ends it.
+    signal, or to leave running. Only a timeout ends it from here.
 
     Args:
         cmd: The program and its arguments.
         text: Whether the piped streams carry text or, when false, bytes.
+        timeout: The seconds after which a child still running is killed,
+            with its whole group when it was given a group or session of its
+            own, whether or not anyone is waiting for it. Its exit status
+            then says SIGKILL; nothing is raised. The deadline is kept by
+            this process and ends with it.
         **start: Any of ``stdin``, ``stdout`` and ``stderr``, each ``PIPE``,
             ``DEVNULL`` or an open file, and this process's own when left
             out; ``cwd`` and ``env``, as ``capture`` takes them;
@@ -140,10 +188,16 @@ def spawn(cmd: Sequence[str], *, text: bool = True, **start: Unpack[_StartArgs])
         ends it and everything it started in that group.
 
     Raises:
-        OSError: When the program cannot be started, as the system said it.
+        OSError: When the program cannot be started, as the system said it,
+            or when the kernel cannot keep the timeout: reaching a group
+            needs Linux 6.9. No child is left running.
 
     """
-    return _start(cmd, text=text, **start)
+    child = _start(cmd, text=text, **start)
+    if timeout is not None:
+        leads_group = start.get("process_group") == 0 or start.get("start_new_session", False)
+        _set_deadline(child, timeout, _GROUP if leads_group else _ALONE)
+    return child
 
 
 class _WhereArgs(TypedDict, total=False):

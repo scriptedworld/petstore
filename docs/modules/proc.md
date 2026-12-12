@@ -68,11 +68,16 @@ import signal
 
 from petstore.proc import DEVNULL, PIPE, TimeoutExpired, spawn
 
+# Killed after a minute, with everything it started.
+with spawn(["make", "-j8"], timeout=60, stdin=DEVNULL, stdout=PIPE, process_group=0) as child:
+    out, _ = child.communicate()
+
+# The same, decided by the caller.
 with spawn(["make", "-j8"], stdin=DEVNULL, stdout=PIPE, process_group=0) as child:
     try:
         out, _ = child.communicate(timeout=60)
     except TimeoutExpired:
-        os.killpg(child.pid, signal.SIGKILL)  # make, and everything it started
+        os.killpg(child.pid, signal.SIGKILL)
 ```
 
 A stream left out is this process's own. `PIPE` streams carry text, or bytes
@@ -83,11 +88,19 @@ group's id. Kill the group only when the child was given one, and before the
 child has been waited for: without its own group that id names no group, and
 after a completed wait the system may have given it to another process.
 
-`spawn` takes no deadline. The waiting is the caller's, so the deadline is the
-`timeout` of `child.wait` or `child.communicate`, and the group kill follows it
-as above. A program that cannot be started raises the `OSError` the system gave.
-Leaving a `with` block waits for the child; a child meant to outlive the caller
-is started without one.
+`timeout` on `spawn` kills a child still running when it passes, whether or not
+anyone is waiting: its whole group when it was given a group or session of its
+own, the child alone otherwise. Nothing is raised; the exit status is
+`-signal.SIGKILL`. A child that ended first is left as it is, and so is
+anything it started. The deadline is kept by a thread of this process, so it
+ends when this process does. It works on Linux only, where it holds the child by
+a process descriptor, so it never signals a process that took over the child's number once the caller
+had waited for it. Reaching a group that way needs Linux 6.9; on an older kernel
+`spawn` raises `OSError` and leaves no child running.
+
+A program that cannot be started raises the `OSError` the system gave. Leaving
+a `with` block waits for the child; a child meant to outlive the caller is
+started without one.
 
 ## Testing code that uses it
 

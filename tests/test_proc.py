@@ -13,12 +13,15 @@ from typing import assert_type
 import pytest
 
 import petstore.proc
-from petstore.proc import DEVNULL, PIPE, Child, Error, Failed, Result, TimeoutExpired, capture, spawn, through
+from petstore.proc import DEVNULL, PIPE, Child, Error, Failed, Result, TimeoutExpired, _set_deadline, capture, spawn, through
 
 PYTHON = sys.executable
 EXITED = 3
 # Seconds a killed 60-second program is given to be gone.
 LONG_BEFORE_IT_ENDS = 30
+# Seconds a child is given, long enough for it to start one of its own.
+DEADLINE = 2.0
+SLEEP = "import time; time.sleep(60)"
 
 
 def _python(code: str) -> list[str]:
@@ -268,8 +271,7 @@ def test_a_caller_past_its_deadline_kills_the_child_and_what_it_started(own: str
     The grandchild holds the same pipe, so reading it to the end returns only
     once both are gone.
     """
-    sleep = "import time; time.sleep(60)"
-    parent = f"from petstore.proc import spawn; print(spawn([{PYTHON!r}, '-c', {sleep!r}]).pid, flush=True); {sleep}"
+    parent = f"from petstore.proc import spawn; print(spawn([{PYTHON!r}, '-c', {SLEEP!r}]).pid, flush=True); {SLEEP}"
     start = time.monotonic()
 
     child = spawn(_python(parent), stdout=PIPE, process_group=0) if own == "group" else spawn(_python(parent), stdout=PIPE, start_new_session=True)
@@ -284,3 +286,55 @@ def test_a_caller_past_its_deadline_kills_the_child_and_what_it_started(own: str
         assert child.wait() == -signal.SIGKILL
 
     assert time.monotonic() - start < LONG_BEFORE_IT_ENDS
+
+
+# COVERS FR-6.13 | positive
+@pytest.mark.parametrize("own", ["group", "session"])
+def test_the_deadline_kills_the_child_and_its_group_with_nobody_waiting(own: str) -> None:
+    """Verify reading the shared pipe ends, which takes the grandchild's death as well as the child's."""
+    code = f"from petstore.proc import spawn; spawn([{PYTHON!r}, '-c', {SLEEP!r}]); print('started', flush=True); {SLEEP}"
+    start = time.monotonic()
+
+    group = 0 if own == "group" else None
+    with spawn(_python(code), timeout=DEADLINE, stdout=PIPE, process_group=group, start_new_session=own == "session") as child:
+        assert child.stdout is not None
+        assert child.stdout.read() == "started\n"
+        assert child.wait() == -signal.SIGKILL
+
+    assert DEADLINE <= time.monotonic() - start < LONG_BEFORE_IT_ENDS
+
+
+# COVERS FR-6.13 | edge
+def test_the_deadline_kills_a_child_in_the_callers_group_alone() -> None:
+    """Verify the kill does not reach the caller, whose group the child shares."""
+    parent = f"from petstore.proc import spawn; print(spawn([{PYTHON!r}, '-c', {SLEEP!r}], timeout=0.2).wait())"
+
+    with spawn(_python(parent), stdout=PIPE, process_group=0) as caller:
+        out, _ = caller.communicate(timeout=LONG_BEFORE_IT_ENDS)
+
+    assert (out, caller.returncode) == (f"{-signal.SIGKILL}\n", 0)
+
+
+# COVERS FR-6.13 | negative
+def test_a_child_that_ends_before_the_deadline_leaves_its_group_alone() -> None:
+    """Verify a grandchild outliving its parent is still there after the deadline has passed."""
+    code = f"from petstore.proc import spawn; print(spawn([{PYTHON!r}, '-c', {SLEEP!r}]).pid, flush=True)"
+
+    with spawn(_python(code), timeout=DEADLINE, stdout=PIPE, process_group=0) as child:
+        assert child.stdout is not None
+        grandchild = int(child.stdout.readline())
+        try:
+            assert child.wait() == 0
+            time.sleep(DEADLINE + 0.5)
+            assert os.getpgid(grandchild) == child.pid
+        finally:
+            os.kill(grandchild, signal.SIGKILL)
+
+
+# COVERS FR-6.13 | negative
+def test_a_deadline_the_kernel_refuses_leaves_no_child_running() -> None:
+    """Verify a reach this kernel does not know, as an older one does not know a group, ends the child."""
+    with spawn(_python(SLEEP)) as child:
+        with pytest.raises(OSError, match="Invalid argument"):
+            _set_deadline(child, DEADLINE, 1 << 30)
+        assert child.returncode == -signal.SIGKILL
