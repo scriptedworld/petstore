@@ -480,8 +480,8 @@ def export(
     against it, so a collection taken while a measure is recording may see
     that observation in some of its statistics and not yet in others.
     """
-    if interval is not None and interval <= 0:
-        message = f"an export interval must be positive, not {interval}"
+    if interval is not None and not 0 < interval < math.inf:
+        message = f"an export interval must be positive and finite, not {interval}"
         raise StatsError(message)
     settings = otlpenv.settings(getenv or os.environ.get, otlpenv.METRICS)
     if settings is None:

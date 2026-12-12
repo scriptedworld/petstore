@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import sys
 import threading
 import time
@@ -261,6 +262,8 @@ def test_close_reports_an_unreachable_endpoint() -> None:
         ({"OTEL_EXPORTER_OTLP_ENDPOINT": UNREACHABLE}, [], 0),
         ({"OTEL_EXPORTER_OTLP_ENDPOINT": UNREACHABLE}, [], -1.0),
         ({}, [], 0),
+        ({"OTEL_EXPORTER_OTLP_ENDPOINT": UNREACHABLE}, [], math.nan),
+        ({"OTEL_EXPORTER_OTLP_ENDPOINT": UNREACHABLE}, [], math.inf),
         ({"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "localhost:4318"}, [], None),
         ({"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "ftp://h/x"}, [], None),
         ({"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http:///x"}, [], None),
@@ -272,7 +275,7 @@ def test_close_reports_an_unreachable_endpoint() -> None:
     ],
 )
 def test_export_refuses(settings: dict[str, str], names: list[str], interval: float | None) -> None:
-    """A non-positive interval, endpoint off or on; an endpoint that is not an http or https URL with a host; a bad name; a clash."""
+    """An interval not positive and finite, endpoint off or on; an endpoint that is not an http or https URL with a host; a bad name; a clash."""
     recorder = metrics.StatsRecorder()
     for name in names:
         if name == "load":
