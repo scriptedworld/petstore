@@ -34,7 +34,8 @@ Python differs, spackler's `docs/PARITY.md` lists how.
 
 petstore has no runtime dependencies of its own. The OpenTelemetry SDK and
 its OTLP exporter come with the optional extra `petstore[trace]`, which
-`petstore.trace`'s tracer needs and nothing else does.
+`petstore.trace` and `petstore.metrics` need to export over OTLP; without
+it both still import and record.
 
 `petstore.trace` writes the line spackler's `trace` writes, byte for byte, and
 exports the same spans over OTLP. `tests/data/conformance-*.jsonl` is a copy
