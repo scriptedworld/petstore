@@ -19,10 +19,17 @@ written, gated and tested once. The public surface is `petstore/__init__.py`:
     petstore.metrics                     counters, measures and a recorder by name
     petstore.complexity                  tests holding code to a time or memory class
     petstore.trace                       span records as the canonical O3 line
+    petstore.atomicfile                  a file replaced whole or not at all
+    petstore.jsonl                       JSON lines appended, rotated and read
+    petstore.clock                       time passed in, real or moved by hand
+    petstore.xdg                         the XDG base directories and config reads
+    petstore.testpath                    a PATH of stub scripts and real tools
 
-`petstore.proc`, `petstore.metrics` and `petstore.complexity` are imported as
-modules rather than from `petstore`; metrics' `Counter` would otherwise shadow
-`collections.Counter`.
+Every module from `petstore.proc` down is imported as a module rather than
+from `petstore`; metrics' `Counter` would otherwise shadow
+`collections.Counter`. The last five are twins of spackler's Go packages of
+the same names, behaving alike and recording the same span events; where
+Python differs, spackler's `docs/PARITY.md` lists how.
 
 petstore has no runtime dependencies of its own. The OpenTelemetry SDK and
 its OTLP exporter come with the optional extra `petstore[trace]`, which
