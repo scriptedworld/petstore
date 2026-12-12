@@ -173,6 +173,60 @@ def test_sleep_raises_when_cancelled_first() -> None:
     assert isinstance(outcome[0], SleepCancelledError)
     assert str(outcome[0]) == "clock: sleep: cancelled"
     assert cancel.cancelled
+    assert c.waiting() == 0
+
+
+# COVERS FR-14.4 | positive
+def test_a_stopped_manual_alarm_never_fires_and_leaves_nothing_waiting() -> None:
+    """Stop before the deadline drops the alarm from the clock, and advancing past it fires nothing."""
+    c = Manual(EPOCH)
+    ran: list[str] = []
+    kept, stopped = c.after(MINUTE), c.after(MINUTE)
+    stopped.add_done_callback(lambda: ran.append("stopped"))
+    assert stopped.stop()
+    assert c.waiting() == 1
+    c.advance(timedelta(hours=1))
+    assert not stopped.fired()
+    assert stopped.wait(0) is None
+    assert kept.wait(0) == EPOCH + timedelta(hours=1)
+    assert ran == []
+
+
+# COVERS FR-14.4 | negative
+def test_stop_on_a_fired_alarm_returns_false() -> None:
+    """An alarm that fired, at once or on advance, cannot be stopped, and a second stop changes nothing."""
+    c = Manual(EPOCH)
+    now = c.after(timedelta(0))
+    assert not now.stop()
+    assert now.fired()
+    later = c.after(SECOND)
+    c.advance(SECOND)
+    assert not later.stop()
+    assert later.wait(0) == EPOCH + SECOND
+    gone = c.after(SECOND)
+    assert gone.stop()
+    assert not gone.stop()
+    assert c.waiting() == 0
+
+
+# COVERS FR-14.4 | positive
+def test_a_system_alarm_stops() -> None:
+    """A wall clock alarm stopped before it fires never fires."""
+    alarm = System().after(timedelta(milliseconds=20))
+    assert alarm.stop()
+    assert alarm.wait(0.1) is None
+    assert not alarm.fired()
+
+
+# COVERS FR-14.5 | negative
+def test_advancing_backwards_raises_and_changes_nothing() -> None:
+    """A negative advance raises ValueError and leaves the time and the alarms as they were."""
+    c = Manual(EPOCH)
+    c.after(SECOND)
+    with pytest.raises(ValueError, match=r"^clock: advance by -1s: a manual clock does not run backwards$"):
+        c.advance(-SECOND)
+    assert c.now() == EPOCH
+    assert c.waiting() == 1
 
 
 # COVERS FR-14.3 | edge

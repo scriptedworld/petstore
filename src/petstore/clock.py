@@ -11,8 +11,8 @@ alarm it hands out fires exactly when the time passes its deadline. Manual is
 ordinary code, not a test double: a program can run on it.
 
 An Alarm is what after returns in place of Go's channel: it fires once, with
-the clock's time when it fired, and wait reads that time as often as asked.
-A Cancel is what sleep ends on in place of Go's context.
+the clock's time when it fired, and wait reads that time as often as asked;
+stop calls it off, as Go's Timer.Stop does. A Cancel is what sleep ends on in place of Go's context.
 
 The module takes no span: reading the time does no work to record.
 """
@@ -42,22 +42,32 @@ class _Shot:
         self._lock = threading.Lock()
         self._done = threading.Event()
         self._at: datetime | None = None
+        self._called_off = False
         self._callbacks: list[Callable[[], None]] = []
 
     def happen(self, at: datetime | None) -> None:
-        """Mark it happened at at and run what was waiting, unless it already had."""
+        """Mark it happened at at and run what was waiting, unless it already had or was called off."""
         for callback in self.settle(at):
             callback()
 
     def settle(self, at: datetime | None) -> list[Callable[[], None]]:
-        """Mark it happened at at, unless it already had, and return what was waiting, for the caller to run."""
+        """Mark it happened at at, unless it already had or was called off, and return what was waiting, for the caller to run."""
         with self._lock:
-            if self._done.is_set():
+            if self._done.is_set() or self._called_off:
                 return []
             self._at = at
             self._done.set()
             callbacks, self._callbacks = self._callbacks, []
         return callbacks
+
+    def call_off(self) -> bool:
+        """Make sure it never happens; True when it had neither happened nor been called off already."""
+        with self._lock:
+            if self._done.is_set() or self._called_off:
+                return False
+            self._called_off = True
+            self._callbacks = []
+            return True
 
     def done(self) -> bool:
         """Say whether it has happened."""
@@ -87,9 +97,17 @@ class _Shot:
 class Alarm:
     """Fires once, with the clock's time at that moment. A clock makes one; safe to use from several threads."""
 
-    def __init__(self, shot: _Shot) -> None:
-        """Read the alarm through shot, which only the clock that made it fires."""
+    def __init__(self, shot: _Shot, release: Callable[[], None] = lambda: None) -> None:
+        """Read the alarm through shot, which only the clock that made it fires; release lets the clock go of it."""
         self._shot = shot
+        self._release = release
+
+    def stop(self) -> bool:
+        """Call the alarm off: True when it had not fired, and then it never fires and the clock holds nothing for it."""
+        if not self._shot.call_off():
+            return False
+        self._release()
+        return True
 
     def fired(self) -> bool:
         """Say whether the alarm has fired, without waiting."""
@@ -160,7 +178,7 @@ class System:
         timer = threading.Timer(seconds, lambda: shot.happen(self.now()))
         timer.daemon = True
         timer.start()
-        return Alarm(shot)
+        return Alarm(shot, timer.cancel)
 
 
 class Manual:
@@ -185,14 +203,27 @@ class Manual:
                 shot.happen(self._now)
             else:
                 self._waiters.append((self._now + d, shot))
-        return Alarm(shot)
+        return Alarm(shot, lambda: self._release(shot))
+
+    def _release(self, shot: _Shot) -> None:
+        """Drop shot from the alarms still waiting, if it is there."""
+        with self._lock:
+            self._waiters = [(at, held) for at, held in self._waiters if held is not shot]
 
     def advance(self, d: timedelta) -> None:
         """Move the clock by d and fire every alarm whose time has come, earliest first, each with the new time.
 
         Every due alarm has fired before any callback runs, so a callback
         that raises stops the callbacks after it and no alarm.
+
+        Raises:
+            ValueError: When d is negative: a manual clock does not run
+                backwards, and nothing changes.
+
         """
+        if d < timedelta(0):
+            message = f"clock: advance by {d.total_seconds():g}s: a manual clock does not run backwards"
+            raise ValueError(message)
         with self._lock:
             self._now += d
             now = self._now
@@ -216,7 +247,8 @@ def sleep(clock: Clock, d: timedelta, *, cancel: Cancel | None = None) -> None:
     sleep looks, it returns: Go's select picks one of the two at random.
 
     Raises:
-        SleepCancelledError: When cancel is cancelled first, and at once,
+        SleepCancelledError: When cancel is cancelled first, after stopping
+            the alarm so nothing is left waiting on clock; and at once,
             without asking clock for an alarm, when it already was.
 
     """
@@ -232,5 +264,5 @@ def sleep(clock: Clock, d: timedelta, *, cancel: Cancel | None = None) -> None:
     woke.wait()
     cancel.remove_done_callback(woke.set)
     alarm.remove_done_callback(woke.set)
-    if not alarm.fired():
+    if alarm.stop():
         raise SleepCancelledError(_CANCELLED)
