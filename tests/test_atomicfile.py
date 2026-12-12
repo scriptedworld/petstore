@@ -59,6 +59,18 @@ def test_write_replaces_the_file_with_its_mode(tmp_path: Path) -> None:
     assert names(tmp_path) == ["state.json"]
 
 
+# Go's Dir and Base, and Go's FileMode, which carries no setuid bit to the file.
+#
+# COVERS FR-12.1 | edge
+def test_write_reads_a_path_and_a_mode_as_go_does(tmp_path: Path) -> None:
+    """Verify a path ending in a slash names the last part inside itself, and setuid in perm is dropped."""
+    (tmp_path / "sub").mkdir()
+    atomicfile.write(f"{tmp_path}/sub/", b"x", 0o4000 | GROUP_READABLE)
+    written = tmp_path / "sub" / "sub"
+    assert written.read_bytes() == b"x"
+    assert stat.S_IMODE(written.stat().st_mode) == GROUP_READABLE
+
+
 # COVERS FR-12.2 | negative
 def test_a_failed_write_leaves_nothing_behind(tmp_path: Path) -> None:
     """Verify a rename that fails leaves the target and removes the temporary, and a missing directory is not made."""

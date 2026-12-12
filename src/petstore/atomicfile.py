@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 __all__ = ["RootEscapeError", "write", "write_in"]
 
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+# Only these bits of perm reach the file: Go's FileMode keeps setuid, setgid and sticky elsewhere.
+_PERMISSION_BITS = 0o777
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -43,7 +45,9 @@ class RootEscapeError(OSError):
 
 def write(path: str | os.PathLike[str], data: bytes, perm: int, *, span: Span | None = None) -> None:
     """Replace the file at path with data, mode perm."""
-    head, name = posixpath.split(os.fspath(path))
+    # As Go's filepath.Dir and Base: "dir/sub/" names sub inside dir/sub.
+    text = os.fspath(path)
+    head, name = posixpath.dirname(text), posixpath.basename(text.rstrip("/"))
     try:
         root = os.open(head or ".", _DIRECTORY)
     except OSError:
@@ -101,7 +105,7 @@ def _replace(directory: int, name: str, data: bytes, perm: int) -> None:
             view = memoryview(data)
             while view:
                 view = view[os.write(descriptor, view) :]
-            os.fchmod(descriptor, perm)
+            os.fchmod(descriptor, perm & _PERMISSION_BITS)
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
