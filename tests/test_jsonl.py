@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
@@ -30,6 +31,7 @@ THREADS = 8
 PER_THREAD = 50
 PIPE_BUFFER_PLUS = 16 << 10
 DIGITS = 10
+PATIENCE = 5.0
 
 
 def rec(value: object) -> int:
@@ -93,6 +95,31 @@ def test_open_after_a_cut_line_starts_a_new_line(tmp_path: Path) -> None:
     append_all(writer, [2, 3])
     writer.close()
     assert path.read_bytes() == b'{"n":1}\n{"n":\n{"n":2}\n{"n":3}\n'
+
+
+# A Writer elsewhere holds a shared flock while it writes, so open_writer
+# waits for it rather than reading its half-written line as one a kill cut.
+#
+# COVERS FR-13.1 | edge
+def test_open_waits_for_a_line_another_writer_is_part_way_through(tmp_path: Path) -> None:
+    """Verify open_writer looks at the file's end only once a writer holding the shared flock lets go."""
+    path = tmp_path / "log.jsonl"
+    path.write_bytes(b'{"n":1}\n{"n":')
+    other = os.open(path, os.O_WRONLY | os.O_APPEND)
+    fcntl.flock(other, fcntl.LOCK_SH)
+    opened: list[jsonl.Writer] = []
+    thread = threading.Thread(target=lambda: opened.append(jsonl.open_writer(path, OWNER_ONLY)), daemon=True)
+    thread.start()
+    thread.join(0.1)
+    assert opened == [], "open_writer looked at the file while another writer was part way through a line"
+    os.write(other, b"2}\n")
+    fcntl.flock(other, fcntl.LOCK_UN)
+    os.close(other)
+    thread.join(PATIENCE)
+    writer = opened[0]
+    append_all(writer, [3])
+    writer.close()
+    assert path.read_bytes() == b'{"n":1}\n{"n":2}\n{"n":3}\n'
 
 
 # COVERS FR-13.1 | positive

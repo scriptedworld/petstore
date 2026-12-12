@@ -11,7 +11,9 @@ unreadable line and not a file that will not parse.
 
 open_writer makes the file's directory, each missing level mode 0700, and
 appends. A file that ends mid-line, cut by a kill, has a newline put before
-the first new line, so the fragment stays one line of its own. The file is
+the first new line, so the fragment stays one line of its own; it looks
+under an exclusive flock and each write holds a shared one, so another
+Writer's line in progress is not mistaken for a cut one. The file is
 opened inside its directory's descriptor without following a symlink, so a
 path whose last part is a symlink is refused.
 
@@ -39,6 +41,7 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import fcntl
 import json
 import math
 import os
@@ -137,11 +140,19 @@ def marshal(value: object) -> bytes:
 
 
 def _open_file(directory: int, name: str, perm: int) -> tuple[int, int, bool]:
-    """Open name in directory to append; return it, its size, and whether it ends mid-line."""
+    """Open name in directory to append; return it, its size, and whether it ends mid-line.
+
+    It looks under an exclusive flock, and every write holds a shared one,
+    so a line another Writer is part way through is not taken for a cut one.
+    """
     descriptor = os.open(name, _OPEN, perm & _PERMISSION_BITS, dir_fd=directory)
     try:
-        size = os.fstat(descriptor).st_size
-        cut = size > 0 and os.pread(descriptor, 1, size - 1) != b"\n"
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            size = os.fstat(descriptor).st_size
+            cut = size > 0 and os.pread(descriptor, 1, size - 1) != b"\n"
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
     except OSError:
         os.close(descriptor)
         raise
@@ -214,14 +225,18 @@ class Writer:
             self._write(file, line)
 
     def _write(self, file: int, line: bytes) -> None:
-        """Write line, after a newline if the file ends mid-line."""
+        """Write line, after a newline if the file ends mid-line, holding a shared flock so a Writer opening the file waits for it."""
         if self._cut:
             line = b"\n" + line
         view = memoryview(line)
-        while view:
-            n = os.write(file, view)
-            self._size += n
-            view = view[n:]
+        fcntl.flock(file, fcntl.LOCK_SH)
+        try:
+            while view:
+                n = os.write(file, view)
+                self._size += n
+                view = view[n:]
+        finally:
+            fcntl.flock(file, fcntl.LOCK_UN)
         self._cut = False
 
     def _rotate_now(self, directory: int, file: int, rotate: Rotate) -> int:
