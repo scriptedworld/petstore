@@ -154,6 +154,19 @@ def test_otlp_is_off_without_an_endpoint(serve: Callable[[int], Collector]) -> N
     assert collector.bodies == []
 
 
+# COVERS FR-11.12 | negative
+@pytest.mark.parametrize("endpoint", ["collector:4318", "ftp://c/v1/traces", "http://", "http://[::1"])
+def test_a_malformed_endpoint_is_logged_at_close(endpoint: str) -> None:
+    """An endpoint that is not an http or https URL with a host sends nothing; the span is still written, and close logs why."""
+    h = harness(getenv=otlp({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": endpoint}))
+    h.tracer.start("x").end(STATUS_OK, "done")
+    h.tracer.close()
+
+    assert len(h.written()) == 1
+    assert h.kept.messages() == ["spans not exported"]
+    assert "http or https" in h.kept.records[0].__dict__["why"]
+
+
 # COVERS FR-11.18 | positive
 def test_close_gives_up_at_its_timeout() -> None:
     """An export still retrying an unreachable endpoint is abandoned at close's timeout and logged."""

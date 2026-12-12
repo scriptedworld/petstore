@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol, TypedDict, Unpack
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from petstore._dirs import make_directories
 from petstore.trace._record import Event, Record, TraceError, decode, encode
@@ -93,6 +93,19 @@ def _parse_headers(text: str) -> dict[str, str]:
     return headers
 
 
+def _endpoint_refused(endpoint: str) -> str | None:
+    """Say why an endpoint cannot be sent to, as spackler's otlpenv does, or None when it is an http or https URL with a host."""
+    try:
+        parts = urlsplit(endpoint)
+        host = parts.hostname
+    except ValueError:
+        host = None
+        parts = None
+    if parts is None or parts.scheme not in {"http", "https"} or not host:
+        return f"an OTLP endpoint must be an http or https URL with a host: {endpoint!r}"
+    return None
+
+
 def _settings(getenv: Callable[[str], str | None]) -> tuple[str, dict[str, str]] | None:
     """Return the OTLP endpoint and headers, or None when no endpoint is set."""
     endpoint = getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or ""
@@ -116,11 +129,12 @@ def _open_append(path: str | os.PathLike[str]) -> BinaryIO:
 class _Output:
     """What spans write through: the writer, the clock, the logger and the exporter."""
 
-    def __init__(self, writer: Writer, now: Callable[[], int], logger: logging.Logger, exporter: Exporter | None) -> None:
+    def __init__(self, writer: Writer, now: Callable[[], int], logger: logging.Logger, exporter: Exporter | None, refused: str | None = None) -> None:
         self.now = now
         self.log = logger
         self._writer = writer
         self._exporter = exporter
+        self._refused = refused
         self._lock = threading.Lock()
 
     def write(self, line: bytes) -> None:
@@ -138,6 +152,8 @@ class _Output:
 
     def close_exporter(self, timeout: float | None) -> None:
         """Send what the exporter holds, within timeout seconds if given, logging what could not be sent."""
+        if self._refused is not None:
+            self.log.error("spans not exported", extra={"why": self._refused})
         if self._exporter is None:
             return
         failure = self._exporter.close(timeout)
@@ -328,13 +344,16 @@ def open_tracer(spans_path: str | os.PathLike[str], service: str, host: str, **o
     """
     settings = _settings(options.get("getenv") or os.environ.get)
     exporter: Exporter | None = None
+    refused = None
     if settings is not None:
-        exporter = _otlp().Exporter(*settings)
+        refused = _endpoint_refused(settings[0])
+        if refused is None:
+            exporter = _otlp().Exporter(*settings)
     file = None
     writer = options.get("writer")
     if writer is None:
         file = _open_append(spans_path)
         writer = file
     logger = options.get("logger") or logging.getLogger("petstore.trace")
-    output = _Output(writer, options.get("now") or time.time_ns, logger, exporter)
+    output = _Output(writer, options.get("now") or time.time_ns, logger, exporter, refused)
     return Tracer(output, file, service, host)
