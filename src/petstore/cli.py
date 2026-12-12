@@ -348,9 +348,14 @@ def _left(deadline: float) -> float:
 def _cancelled_by_signals(cancel: Cancel) -> Iterator[None]:
     """Cancel cancel on SIGINT or SIGTERM for the with block, then put the handlers back.
 
-    The handler only writes a byte to a pipe, which takes no lock, and a
-    thread reading the pipe does the cancelling. A handler runs between two
-    steps of the main thread, which may hold the very lock cancelling takes.
+    The pipe is the interpreter's wakeup fd: the C-level handler writes a byte
+    to it in whichever thread the kernel hands the signal to, and a thread
+    reading the pipe does the cancelling. A Python handler alone runs only on
+    the main thread between two of its steps, so a signal another thread took
+    while the main thread waits on a lock would never run it; and it may run
+    while the main thread holds the very lock cancelling takes. The Python
+    handler is still installed, since the wakeup fd is written only for a
+    signal that has one, and does nothing more.
     """
     if threading.current_thread() is not threading.main_thread():
         message = "cli: run sets signal handlers, which only the main thread may"
@@ -362,10 +367,10 @@ def _cancelled_by_signals(cancel: Cancel) -> Iterator[None]:
     watcher.start()
 
     def wake(_signum: int, _frame: FrameType | None) -> None:
-        # A full pipe already holds a wake the watcher has not read.
-        with contextlib.suppress(BlockingIOError):
-            os.write(wake_write, b"\0")
+        """Do nothing: the wakeup fd has already carried the signal to the watcher."""
 
+    # A full pipe already holds a wake the watcher has not read, so no warning.
+    wakeup_before = signal.set_wakeup_fd(wake_write, warn_on_full_buffer=False)
     try:
         for number in _SIGNALS:
             signal.signal(number, wake)
@@ -374,6 +379,7 @@ def _cancelled_by_signals(cancel: Cancel) -> Iterator[None]:
         for number, handler in before:
             # None is a handler C code set, which Python cannot put back; the default is the nearest.
             signal.signal(number, signal.SIG_DFL if handler is None else handler)
+        signal.set_wakeup_fd(wakeup_before)
         os.close(wake_write)
         watcher.join()
         os.close(wake_read)

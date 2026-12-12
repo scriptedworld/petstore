@@ -34,6 +34,8 @@ ABANDONED_WITHIN = 4.5
 WAITED = 3
 # Seconds a child is given before it is killed, so a broken test ends.
 CHILD_DEADLINE = 60
+# A child that hangs on a signal another thread took is killed by then, failing the test.
+SIGNAL_ELSEWHERE_WITHIN = 15
 KILLED = 128 + signal.SIGKILL
 TERMINATED = 128 + signal.SIGTERM
 SOME_CODE = 5
@@ -720,6 +722,16 @@ def test_run_cancels_on_a_signal(tmp_path: Path, sig: signal.Signals) -> None:
     assert (code, rest) == (WAITED, "ended\n")
     record = only(tmp_path / "child" / cli.SPANS_FILE)
     assert (record.name, record.reason, record.status) == ("child wait", "exit 3", STATUS_CANCELLED)
+
+
+# COVERS FR-17.13, FR-17.8 | edge
+def test_run_cancels_on_a_signal_another_thread_took(tmp_path: Path) -> None:
+    """A signal the kernel hands to a thread other than the main one still cancels, while the main thread waits on a lock."""
+    finished = capture(child_argv("elsewhere"), env=child_env(tmp_path), timeout=SIGNAL_ELSEWHERE_WITHIN)
+
+    assert (finished.returncode, finished.stdout) == (WAITED, "ready\nended\n"), finished.stderr
+    record = only(tmp_path / "child" / cli.SPANS_FILE)
+    assert (record.name, record.status) == ("child elsewhere", STATUS_CANCELLED)
 
 
 # COVERS FR-17.13 | positive
