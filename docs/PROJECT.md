@@ -24,10 +24,11 @@ written, gated and tested once. The public surface is `petstore/__init__.py`:
     petstore.clock                       time passed in, real or moved by hand
     petstore.xdg                         the XDG base directories and config reads
     petstore.testpath                    a PATH of stub scripts and real tools
+    petstore.cli                         a program's entry point, one root span per command
 
 Every module from `petstore.proc` down is imported as a module rather than
 from `petstore`; metrics' `Counter` would otherwise shadow
-`collections.Counter`. The last five are twins of spackler's Go packages of
+`collections.Counter`. The last six are twins of spackler's Go packages of
 the same names, behaving alike and recording the same span events; where
 Python differs, spackler's `docs/PARITY.md` lists how.
 
