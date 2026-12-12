@@ -171,7 +171,7 @@ def test_missing_reason_is_written_unstated_and_logged() -> None:
 
     assert '"reason":"unstated"' in h.written()[0]
     (logged,) = h.kept.records
-    assert (logged.levelno, logged.getMessage(), logged.__dict__["span"]) == (logging.ERROR, "span ended without a reason", "quiet")
+    assert (logged.levelno, logged.getMessage()) == (logging.ERROR, "span ended without a reason: quiet")
 
 
 # COVERS FR-11.7 | positive
@@ -202,7 +202,7 @@ def test_append_drops_what_is_not_one_line_of_json() -> None:
     h.tracer.append(dropped)
 
     assert h.spans.getvalue() == b""
-    assert h.kept.messages() == ["span line dropped"] * len(dropped)
+    assert h.kept.messages() == ["span line dropped: not one line of JSON"] * len(dropped)
 
 
 # COVERS FR-11.7 | edge
@@ -229,8 +229,8 @@ def test_unencodable_span_is_logged_not_written() -> None:
     event.end(STATUS_OK, "x")
 
     assert h.spans.getvalue() == b""
-    assert h.kept.messages() == ["span not written"] * 4
-    assert [r.__dict__["span"] for r in h.kept.records] == ["nan", "object", "huge", "event"]
+    for message, name in zip(h.kept.messages(), ["nan", "object", "huge", "event"], strict=True):
+        assert message.startswith(f"span not written: {name}: "), message
 
 
 # COVERS FR-11.8 | edge
@@ -240,7 +240,7 @@ def test_a_failed_write_is_logged() -> None:
         h = harness(writer=full)
         h.tracer.start("x").end(STATUS_OK, "done")
 
-    assert h.kept.messages() == ["span not written"]
+    assert h.kept.messages() == ["span not written: [Errno 28] No space left on device"]
 
 
 # COVERS FR-11.8 | edge
@@ -256,8 +256,9 @@ def test_a_span_ended_after_close_or_past_9999_is_logged(tmp_path: Path) -> None
     far = open_tracer("", "s", "h", writer=spans, now=lambda: PAST_9999_NS, logger=kept_logger(far_kept), getenv=quiet)
     far.start("far").end(STATUS_OK, "done")
 
-    assert kept.messages() == ["span not written"]
-    assert far_kept.messages() == ["span not written"]
+    assert kept.messages() == ["span not written: I/O operation on closed file"]
+    (far_message,) = far_kept.messages()
+    assert far_message.startswith("span not written: far: "), far_message
     assert spans.getvalue() == b""
 
 

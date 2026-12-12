@@ -126,6 +126,23 @@ def _open_append(path: str | os.PathLike[str]) -> BinaryIO:
     return os.fdopen(descriptor, "ab", buffering=0)
 
 
+def _write(writer: Writer, data: bytes) -> str | None:
+    """Write data, returning why it failed, or None."""
+    try:
+        writer.write(data)
+    except (OSError, ValueError) as problem:  # ValueError: the writer was closed
+        return str(problem)
+    return None
+
+
+def _encoded(record: Record) -> tuple[str, str | None]:
+    """Return the record's line and None, or an empty line and why it has none."""
+    try:
+        return encode(record), None
+    except (ValueError, OverflowError) as problem:  # TraceError, or a time past the year 9999
+        return "", str(problem)
+
+
 class _Output:
     """What spans write through: the writer, the clock, the logger and the exporter."""
 
@@ -140,10 +157,9 @@ class _Output:
     def write(self, line: bytes) -> None:
         """Append one line; a failed write is logged."""
         with self._lock:
-            try:
-                self._writer.write(line + b"\n")
-            except (OSError, ValueError) as problem:  # ValueError: the writer was closed
-                self.log.exception("span not written", extra={"why": str(problem)})
+            why = _write(self._writer, line + b"\n")
+            if why is not None:
+                self.log.error("span not written: %s", why)
 
     def export(self, record: Record) -> None:
         """Export one record when OTLP is set."""
@@ -153,12 +169,12 @@ class _Output:
     def close_exporter(self, timeout: float | None) -> None:
         """Send what the exporter holds, within timeout seconds if given, logging what could not be sent."""
         if self._refused is not None:
-            self.log.error("spans not exported", extra={"why": self._refused})
+            self.log.error("spans not exported: %s", self._refused)
         if self._exporter is None:
             return
         failure = self._exporter.close(timeout)
         if failure:
-            self.log.error("spans not exported", extra={"why": failure})
+            self.log.error("spans not exported: %s", failure)
 
 
 class Span:
@@ -208,7 +224,7 @@ class Span:
         log = self._output.log
         if not reason:
             reason = UNSTATED
-            log.error("span ended without a reason", extra={"span": self._start.name})
+            log.error("span ended without a reason: %s", self._start.name)
         start = self._start
         record = Record(
             name=start.name,
@@ -225,10 +241,9 @@ class Span:
             attrs=dict(attrs or {}),
             events=events,
         )
-        try:
-            line = encode(record)
-        except (ValueError, OverflowError) as problem:  # TraceError, or a time past the year 9999
-            log.exception("span not written", extra={"span": start.name, "why": str(problem)})
+        line, why = _encoded(record)
+        if why is not None:
+            log.error("span not written: %s: %s", start.name, why)
             return
         self._output.write(line.encode())
         self._output.export(record)
@@ -303,7 +318,7 @@ class Tracer:
             # surrogatepass keeps a lone surrogate as bytes that are not UTF-8, so the line is dropped, not raised.
             line = given.encode("utf-8", "surrogatepass") if isinstance(given, str) else bytes(given)
             if not _is_one_json_line(line):
-                self._output.log.error("span line dropped", extra={"why": "not one line of JSON"})
+                self._output.log.error("span line dropped: not one line of JSON")
                 continue
             self._output.write(line)
             try:

@@ -163,8 +163,9 @@ def test_a_malformed_endpoint_is_logged_at_close(endpoint: str) -> None:
     h.tracer.close()
 
     assert len(h.written()) == 1
-    assert h.kept.messages() == ["spans not exported"]
-    assert "http or https" in h.kept.records[0].__dict__["why"]
+    (message,) = h.kept.messages()
+    assert message.startswith("spans not exported: "), message
+    assert "http or https" in message
 
 
 # COVERS FR-11.18 | positive
@@ -176,8 +177,9 @@ def test_close_gives_up_at_its_timeout() -> None:
     h.tracer.close(timeout=CLOSE_WITHIN)
 
     assert time.monotonic() - began < CLOSED_BY
-    assert h.kept.messages() == ["spans not exported"]
-    assert f"not finished within {CLOSE_WITHIN}s" in h.kept.records[0].__dict__["why"]
+    (message,) = h.kept.messages()
+    assert message.startswith("spans not exported: "), message
+    assert f"not finished within {CLOSE_WITHIN}s" in message
 
 
 # COVERS FR-11.12 | edge
@@ -189,7 +191,8 @@ def test_a_refused_export_is_logged_at_close(serve: Callable[[int], Collector]) 
     h.tracer.close()
 
     assert collector.bodies
-    assert h.kept.messages() == ["spans not exported"]
+    (message,) = h.kept.messages()
+    assert message.startswith("spans not exported: "), message
 
 
 # COVERS FR-11.12 | edge
