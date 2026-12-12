@@ -2,8 +2,9 @@
 
 Module: `petstore.proc`
 
-Public API: `capture`, `through`, `wait`, `become`, and the failure names
-`Failed`, `Error`, `Result` and `TimeoutExpired`, all from `petstore.proc`.
+Public API: `capture`, `through`, `wait`, `spawn`, `become`, the names `Failed`,
+`Error`, `Result`, `TimeoutExpired` and `Child`, and the stream choices `PIPE`
+and `DEVNULL`, all from `petstore.proc`.
 
 ## Purpose
 
@@ -54,6 +55,39 @@ output is captured and written to it instead.
 is a pipe, while the child writes straight to the descriptor, so without the
 flush the child's output would arrive before whatever was printed ahead of it.
 `become` finds its program on `PATH`.
+
+### Holding a running child
+
+`spawn` starts the program and returns at once with the standard library's own
+running child, as zoidberg's `Program::spawn` does in Rust. The caller writes to
+it, waits for it, signals it or leaves it running.
+
+```python
+import os
+import signal
+
+from petstore.proc import DEVNULL, PIPE, TimeoutExpired, spawn
+
+with spawn(["make", "-j8"], stdin=DEVNULL, stdout=PIPE, process_group=0) as child:
+    try:
+        out, _ = child.communicate(timeout=60)
+    except TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)  # make, and everything it started
+```
+
+A stream left out is this process's own. `PIPE` streams carry text, or bytes
+with `text=False`, and a piped stdin stays open until the caller closes it.
+`process_group=0` puts the child in a group of its own and
+`start_new_session=True` in a session of its own; either way `child.pid` is the
+group's id. Kill the group only when the child was given one, and before the
+child has been waited for: without its own group that id names no group, and
+after a completed wait the system may have given it to another process.
+
+`spawn` takes no deadline. The waiting is the caller's, so the deadline is the
+`timeout` of `child.wait` or `child.communicate`, and the group kill follows it
+as above. A program that cannot be started raises the `OSError` the system gave.
+Leaving a `with` block waits for the child; a child meant to outlive the caller
+is started without one.
 
 ## Testing code that uses it
 

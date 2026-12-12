@@ -17,16 +17,32 @@ from __future__ import annotations
 import os
 import subprocess  # nosec B404
 import sys
-from typing import IO, TYPE_CHECKING, Any, NamedTuple, NoReturn, TypedDict, Unpack, overload
+from typing import IO, TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, TypedDict, Unpack, overload
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-__all__ = ["Error", "Failed", "Result", "TimeoutExpired", "become", "capture", "through", "wait"]
+__all__ = [
+    "DEVNULL",
+    "PIPE",
+    "Child",
+    "Error",
+    "Failed",
+    "Result",
+    "TimeoutExpired",
+    "become",
+    "capture",
+    "spawn",
+    "through",
+    "wait",
+]
 
-# The failures a caller names, so catching one does not mean importing
-# subprocess somewhere else.
+# What a caller names, so using one does not mean importing subprocess
+# somewhere else.
+PIPE = subprocess.PIPE
+DEVNULL = subprocess.DEVNULL
+Child = subprocess.Popen
 Failed = subprocess.CalledProcessError
 Error = subprocess.SubprocessError
 Result = subprocess.CompletedProcess
@@ -54,24 +70,80 @@ def _run(
     stdin: str | bytes | None = None,
     where: _Where = _HERE,
 ) -> subprocess.CompletedProcess[Any]:
-    """Start cmd as a list, never through a shell. Every run below comes here.
+    """Run cmd to completion, killing it when where's timeout passes first.
 
     The exit status is never checked here; a caller that wants a failure
     raised asks the result for it. Bytes for stdin run the program without
     text mode, so a NUL or an undecodable byte reaches it unchanged and its
     output comes back as bytes.
     """
-    return subprocess.run(  # noqa: S603
+    pipe = None if stdin is None else PIPE
+    text = not isinstance(stdin, bytes)
+    with _start(cmd, text=text, stdin=pipe, stdout=stdout, stderr=stderr, cwd=where.cwd, env=where.env) as child:
+        try:
+            out, err = child.communicate(stdin, timeout=where.timeout)
+        except BaseException:
+            # Leaving the with block waits for the child, so whatever ended
+            # the wait, an interrupt included, has to end the child first.
+            child.kill()
+            raise
+    return Result(child.args, child.returncode, out, err)
+
+
+class _StartArgs(TypedDict, total=False):
+    """The keywords saying how a program starts, as spawn takes them."""
+
+    stdin: _Stream | IO[bytes]
+    stdout: _Stream | IO[bytes]
+    stderr: _Stream | IO[bytes]
+    cwd: str | Path | None
+    env: Mapping[str, str] | None
+    process_group: int | None
+    start_new_session: bool
+
+
+def _start(cmd: Sequence[str], *, text: bool, **start: Unpack[_StartArgs]) -> Child[Any]:
+    """Start cmd as a list, never through a shell. Every child comes from here."""
+    return subprocess.Popen(  # noqa: S603
         list(cmd),  # nosec B603
-        input=stdin,
-        text=not isinstance(stdin, bytes),
-        check=False,
-        stdout=stdout,
-        stderr=stderr,
-        timeout=where.timeout,
-        cwd=where.cwd,
-        env=where.env,
+        text=text,
+        **start,
     )
+
+
+@overload
+def spawn(cmd: Sequence[str], *, text: Literal[False], **start: Unpack[_StartArgs]) -> Child[bytes]: ...
+
+
+@overload
+def spawn(cmd: Sequence[str], *, text: Literal[True] = True, **start: Unpack[_StartArgs]) -> Child[str]: ...
+
+
+def spawn(cmd: Sequence[str], *, text: bool = True, **start: Unpack[_StartArgs]) -> Child[str] | Child[bytes]:
+    """Start cmd and return the running child at once, without waiting for it.
+
+    The child is the caller's: to write to while it runs, to wait for, to
+    signal, or to leave running. Nothing here ends it.
+
+    Args:
+        cmd: The program and its arguments.
+        text: Whether the piped streams carry text or, when false, bytes.
+        **start: Any of ``stdin``, ``stdout`` and ``stderr``, each ``PIPE``,
+            ``DEVNULL`` or an open file, and this process's own when left
+            out; ``cwd`` and ``env``, as ``capture`` takes them;
+            ``process_group``, 0 for a group of the child's own; and
+            ``start_new_session``, true for a session of its own.
+
+    Returns:
+        The running child. A child leading its own group or session has its
+        ``pid`` as the group's id, so ``os.killpg(child.pid, signal.SIGKILL)``
+        ends it and everything it started in that group.
+
+    Raises:
+        OSError: When the program cannot be started, as the system said it.
+
+    """
+    return _start(cmd, text=text, **start)
 
 
 class _WhereArgs(TypedDict, total=False):
@@ -128,7 +200,7 @@ def capture(
         TimeoutExpired: When timeout passes first.
 
     """
-    finished = _run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=stdin, where=_Where(**where))
+    finished = _run(cmd, stdout=PIPE, stderr=PIPE, stdin=stdin, where=_Where(**where))
     if check:
         finished.check_returncode()
     return finished

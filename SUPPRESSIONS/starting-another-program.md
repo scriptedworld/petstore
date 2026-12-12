@@ -6,11 +6,12 @@ and B606 *starting a process without a shell*. Ruff's S603 and S606 are the
 same two calls checked again.
 
 `petstore.proc` exists so that tools starting a program do it in one place:
-`capture`, `through` and `wait` run one through a single private `_run`, and
-`become` replaces this process with it. Running a named program is what those
-tools are for, and bandit cannot tell that from injection. Collected here, it
-is one judgement made once, and every adopter carries no pragma of its own,
-test suites included, since they start programs through `capture` too.
+`capture`, `through`, `wait` and `spawn` start one through a single private
+`_start`, and `become` replaces this process with it. Running a named program
+is what those tools are for, and bandit cannot tell that from injection.
+Collected here, it is one judgement made once, and every adopter carries no
+pragma of its own, test suites included, since they start programs through
+`capture` too.
 
 ## The question, and the answer
 

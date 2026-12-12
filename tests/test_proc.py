@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import io
+import os
+import signal
 import sys
+import time
 from pathlib import Path
 from typing import assert_type
 
 import pytest
 
 import petstore.proc
-from petstore.proc import Error, Failed, Result, TimeoutExpired, capture, through
+from petstore.proc import DEVNULL, PIPE, Child, Error, Failed, Result, TimeoutExpired, capture, spawn, through
 
 PYTHON = sys.executable
 EXITED = 3
+# Seconds a killed 60-second program is given to be gone.
+LONG_BEFORE_IT_ENDS = 30
 
 
 def _python(code: str) -> list[str]:
@@ -46,6 +51,16 @@ def test_capture_raises_when_the_timeout_passes_first() -> None:
     """Verify a program outliving its timeout raises TimeoutExpired."""
     with pytest.raises(TimeoutExpired):
         capture(_python("import time; time.sleep(5)"), timeout=0.2)
+
+
+# COVERS FR-6.2 | edge
+def test_capture_kills_the_program_whose_timeout_passed() -> None:
+    """Verify giving up ends the program, so the caller is not held until it finishes."""
+    start = time.monotonic()
+    with pytest.raises(TimeoutExpired):
+        capture(_python("import time; time.sleep(60)"), timeout=0.2)
+
+    assert time.monotonic() - start < LONG_BEFORE_IT_ENDS
 
 
 # COVERS FR-6.3 | positive
@@ -121,7 +136,9 @@ def test_a_caller_names_every_outcome_from_petstore_proc() -> None:
     assert issubclass(TimeoutExpired, Error)
     with pytest.raises(Error):
         capture(_python(f"raise SystemExit({EXITED})"), check=True)
-    assert set(petstore.proc.__all__) >= {"Error", "Failed", "Result", "TimeoutExpired"}
+    with spawn(_python("pass"), stdin=DEVNULL, stdout=PIPE) as child:
+        assert isinstance(child, Child)
+    assert set(petstore.proc.__all__) >= {"DEVNULL", "PIPE", "Child", "Error", "Failed", "Result", "TimeoutExpired"}
 
 
 # COVERS FR-6.8 | positive
@@ -173,3 +190,97 @@ def test_bytes_reach_the_child_unchanged_and_output_returns_as_bytes() -> None:
     assert_type(finished, Result[bytes])
     assert finished.stdout == b"\xff\0hs.nur"
     assert finished.stderr == b"\xfe"
+
+
+# COVERS FR-6.11 | positive
+def test_spawn_returns_a_running_child_whose_piped_input_stays_open() -> None:
+    """Verify a caller can write, read the reply and write again before the child ends."""
+    echo = "import sys\nfor line in sys.stdin: print(line.upper(), end='', flush=True)"
+
+    with spawn(_python(echo), stdin=PIPE, stdout=PIPE) as child:
+        assert_type(child, Child[str])
+        assert child.stdin is not None
+        assert child.stdout is not None
+        for said in ("one\n", "two\n"):
+            child.stdin.write(said)
+            child.stdin.flush()
+            assert child.stdout.readline() == said.upper()
+        assert child.poll() is None
+        child.stdin.close()
+        assert child.wait() == 0
+
+
+# COVERS FR-6.11 | positive
+def test_spawn_starts_the_program_where_and_with_the_streams_it_was_given(tmp_path: Path) -> None:
+    """Verify the pid, cwd, env, a null stdin and an open file all reach the child."""
+    code = "import os, sys; print(os.getpid(), os.getcwd(), os.environ.get('PROBE'), 'HOME' in os.environ, repr(sys.stdin.read()))"
+    written = tmp_path / "out"
+
+    with written.open("w") as out, spawn(_python(code), stdin=DEVNULL, stdout=out, cwd=tmp_path, env={"PROBE": "set"}) as child:
+        assert child.wait() == 0
+
+    assert written.read_text() == f"{child.pid} {tmp_path.resolve()} set False ''\n"
+
+
+# COVERS FR-6.11 | edge
+def test_spawn_carries_bytes_when_text_is_false() -> None:
+    """Verify a NUL and an undecodable byte pass through the child's pipes unchanged."""
+    reverse = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read()[::-1])"
+
+    with spawn(_python(reverse), text=False, stdin=PIPE, stdout=PIPE) as child:
+        assert_type(child, Child[bytes])
+        out, _ = child.communicate(b"a\0\xff")
+
+    assert out == b"\xff\0a"
+
+
+# COVERS FR-6.11 | negative
+def test_spawn_raises_what_the_system_said_when_nothing_starts(tmp_path: Path) -> None:
+    """Verify a missing program and one that may not run are each the OSError they are."""
+    not_executable = tmp_path / "plain"
+    not_executable.write_text("")
+
+    with pytest.raises(FileNotFoundError):
+        spawn(["no-such-program-petstore"])
+    with pytest.raises(PermissionError):
+        spawn([str(not_executable)])
+
+
+# COVERS FR-6.12 | positive
+def test_spawn_gives_the_child_its_own_group_or_session() -> None:
+    """Verify the child's pid is its group's id, and its session's only when asked for one."""
+    code = "import os; print(os.getpgid(0), os.getsid(0))"
+
+    with spawn(_python(code), stdout=PIPE, process_group=0) as grouped:
+        group, _ = grouped.communicate()
+    with spawn(_python(code), stdout=PIPE, start_new_session=True) as apart:
+        session, _ = apart.communicate()
+
+    assert group == f"{grouped.pid} {os.getsid(0)}\n"
+    assert session == f"{apart.pid} {apart.pid}\n"
+
+
+# COVERS FR-6.12 | positive
+@pytest.mark.parametrize("own", ["group", "session"])
+def test_a_caller_past_its_deadline_kills_the_child_and_what_it_started(own: str) -> None:
+    """Verify a timed wait gives up, and the group kill reaches a grandchild too.
+
+    The grandchild holds the same pipe, so reading it to the end returns only
+    once both are gone.
+    """
+    sleep = "import time; time.sleep(60)"
+    parent = f"from petstore.proc import spawn; print(spawn([{PYTHON!r}, '-c', {sleep!r}]).pid, flush=True); {sleep}"
+    start = time.monotonic()
+
+    child = spawn(_python(parent), stdout=PIPE, process_group=0) if own == "group" else spawn(_python(parent), stdout=PIPE, start_new_session=True)
+    with child:
+        assert child.stdout is not None
+        grandchild = int(child.stdout.readline())
+        assert os.getpgid(grandchild) == child.pid
+        with pytest.raises(TimeoutExpired):
+            child.wait(timeout=0.2)
+        os.killpg(child.pid, signal.SIGKILL)
+        assert child.stdout.read() == ""
+        assert child.wait() == -signal.SIGKILL
+
+    assert time.monotonic() - start < LONG_BEFORE_IT_ENDS
